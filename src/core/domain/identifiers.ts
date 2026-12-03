@@ -1,0 +1,9 @@
+export type Brand<T, Name extends string> = T & { readonly __brand: Name };
+export type AgentId = Brand<string, 'AgentId'>;
+export type CorrelationId = Brand<string, 'CorrelationId'>;
+export type DecisionRecordId = Brand<string, 'DecisionRecordId'>;
+export type EventId = Brand<string, 'EventId'>;
+export type ExecutionRequestId = Brand<string, 'ExecutionRequestId'>;
+export type PortfolioId = Brand<string, 'PortfolioId'>;
+export type StrategyId = Brand<string, 'StrategyId'>;
+export type TradeProposalId = Brand<string, 'TradeProposalId'>;

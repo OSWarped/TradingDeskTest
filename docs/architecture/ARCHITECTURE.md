@@ -1,0 +1,72 @@
+# Architecture
+
+## Structure and dependency direction
+
+TradingDeskTest is a modular monolith with provider-independent core contracts. `main` loads configuration and invokes the composition root; `app` owns process lifecycle and use-case composition; `core` owns domain vocabulary, events, and errors; future `modules` own bounded capabilities; `infrastructure` adapts external systems. Dependencies point inward. Provider adapters implement interfaces owned by application/core-facing boundaries and are wired only at the composition root.
+
+```mermaid
+flowchart LR
+  Main[Process entry point] --> App[Application / composition root]
+  App --> Modules[Capability modules]
+  App --> Core[Core contracts and domain]
+  Modules --> Core
+  Infra[Infrastructure adapters] --> Core
+  App --> Infra
+```
+
+Planned module boundaries are market data (normalized observations), orchestration (workflow coordination), agents (untrusted research output), strategies (proposal policy), risk (deterministic authorization), portfolio (paper positions/accounting), execution (authorized paper orders), persistence (durable repositories), and reporting (metrics/benchmarks). These directories are deferred until implementation exists; no functionality is implied.
+
+## Lifecycle and events
+
+The host is single-use. Concurrent starts share startup. A stop in `CREATED` rejects and leaves the host available for startup. A stop in `STARTING` waits for the current initializer, skips remaining initialization and heartbeat creation, then proceeds to cleanup. Startup resolves when its work yields to a pending stop. If initialization fails, startup and any pending stop reject after rollback and the host remains `FAILED`. Once shutdown is requested, new starts reject. Repeated stops share the result of the original stop, including failures.
+
+Initialization runs in registration order. A rejecting initializer owns cleanup of its partial acquisitions. The host attempts every successfully initialized disposer once in reverse order. Shutdown aggregates disposal failures and enters `FAILED`. Startup rollback retains the initialization error as the aggregate cause when cleanup also fails.
+
+The process adapter installs signal handlers before startup. The first signal starts a referenced watchdog, and subsequent signals during shutdown share that attempt. Graceful completion clears the watchdog. Expiration forces exit with code 1 without waiting for cleanup or log flushing. The watchdog requires a responsive JavaScript event loop. Native Debian/systemd signal delivery still requires verification before unattended deployment.
+
+Future modules will publish immutable, versioned application events through an in-process bus. Handlers should be isolated and idempotent. Durable delivery, replay, ordering, and an outbox are planned only with persistence requirements; the current `ApplicationEvent` is a contract, not a bus.
+
+```mermaid
+stateDiagram-v2
+  [*] --> CREATED
+  CREATED --> STARTING
+  STARTING --> RUNNING
+  STARTING --> FAILED
+  RUNNING --> STOPPING
+  STARTING --> STOPPING
+  STOPPING --> STOPPED
+  STOPPING --> FAILED
+```
+
+## Trading authorization boundary
+
+```mermaid
+flowchart LR
+  Input[Untrusted data / AI output] --> Proposal[Trade proposal]
+  Proposal --> Risk[Deterministic risk evaluation]
+  Risk -->|approved + decision record| Request[Authorized execution request]
+  Risk -->|rejected / unavailable| Closed[Fail closed]
+  Request --> Paper[Paper execution adapter]
+```
+
+A proposal can express intent but cannot execute. Future risk logic must independently issue an attributable decision record before a distinct paper-only request can exist. AI instructions cannot alter or bypass controls. No evaluator, executor, or external adapter exists in Milestone 00.
+
+## Data, money, and time
+
+Event IDs identify individual application and market data events. Correlation IDs group related activity. A proposal points to its initiating event using an event ID.
+
+Configuration errors identify fields without echoing inputs. Logging retains fixed operation messages, coarse error categories, aggregate failure counts, and approved metadata. The error serializer omits messages, stacks, causes, and aggregate members. Named credential-field redaction is a secondary safeguard. Pass only approved fields to the logger.
+
+Runtime inputs are schema-validated. Timestamps are UTC ISO-8601 strings at boundaries; future constructors will validate and normalize them. Monetary values will use integer minor units where currency precision is fixed and an arbitrary-precision decimal library with explicit scale/rounding for prices and quantities. Storage will use lossless integer/text decimal representations—never IEEE-754 arithmetic. The exact instrument precision model is deferred until provider requirements are known.
+
+Future persistence will begin with repository interfaces and transactional SQLite adapters, including migrations, audit records, decision provenance, idempotency keys, and recovery checkpoints. PostgreSQL adapters may follow without changing domain contracts.
+
+## Orchestration and deployment
+
+Future orchestration coordinates bounded agent tasks, validates structured output, applies timeouts/budgets, preserves correlation and provenance, and hands proposals to deterministic risk controls. It does not authorize trades.
+
+The compiled ESM process targets Windows development and a headless Debian 13 service. Configuration comes from environment variables; logs are JSON to standard output. Future systemd integration should use `SIGTERM`, restart policy, least privilege, and external secret management. Container and production automation are out of scope.
+
+## Implemented versus planned
+
+Implemented: strict configuration, structured redacted logging, composition root, lifecycle state machine, heartbeat, signal shutdown, foundational contracts, and deterministic tests. Planned: every market, AI, brokerage, strategy, risk-calculation, execution, database, accounting, reporting, dashboard, and deployment capability described above.
