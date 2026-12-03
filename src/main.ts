@@ -1,12 +1,18 @@
-import { composeApplication } from './app/composition-root.js';
+import { composeApplication, composeProviders } from './app/composition-root.js';
 import { ConfigurationError, loadConfig } from './config/config.js';
 import { createLogger } from './infrastructure/logging/logger.js';
 import { runProcessLifecycle } from './infrastructure/process-lifecycle.js';
+import { loadProviderConfig } from './config/provider-config.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config);
-  await runProcessLifecycle(composeApplication(config, logger), config.shutdownTimeoutMs, logger);
+  const providers = composeProviders(loadProviderConfig());
+  await runProcessLifecycle(
+    composeApplication(config, logger, [], providers),
+    config.shutdownTimeoutMs,
+    logger,
+  );
 }
 
 main().catch((error: unknown) => {

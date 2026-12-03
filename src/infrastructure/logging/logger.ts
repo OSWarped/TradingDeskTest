@@ -20,7 +20,17 @@ export function createLogger(config: ApplicationConfig): Logger {
     base: { application: config.applicationName, environment: config.environment },
     serializers: { err: summarizeError, error: summarizeError },
     redact: {
-      paths: ['password', 'token', 'apiKey', 'authorization', 'headers.authorization'],
+      paths: [
+        'password',
+        'token',
+        'apiKey',
+        'authorization',
+        'headers.authorization',
+        'headers["apca-api-key-id"]',
+        'headers["apca-api-secret-key"]',
+        'headers["APCA-API-KEY-ID"]',
+        'headers["APCA-API-SECRET-KEY"]',
+      ],
       censor: '[REDACTED]',
     },
     timestamp: pino.stdTimeFunctions.isoTime,

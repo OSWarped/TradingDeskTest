@@ -1,6 +1,6 @@
 # TradingDeskTest
 
-TradingDeskTest is the foundation for a future autonomous, multi-agent investment research and paper-trading platform. Milestone 00 provides only the executable application host, configuration, logging, core contracts, tests, and architecture documentation. It does not place trades or connect to any external service.
+TradingDeskTest is the foundation for a future autonomous, multi-agent investment research and paper-trading platform. The approved host starts without credentials. Milestone 01 adds optional, read-only Alpaca paper-account and IEX market data access. The owner approved Milestone 01 on 2026-12-03 following independent reverification of M01-01 and successful authenticated connectivity verification. [Milestone 01 record](docs/milestones/M01-PROVIDER-CONNECTIVITY.md)
 
 ## Safety and status
 
@@ -39,3 +39,13 @@ Copy `.env.example` to `.env` if custom values are wanted, then export/load thos
 The process emits JSON heartbeats while idle. Use `Ctrl+C` (`SIGINT`) or, on Linux, `SIGTERM` to initiate shutdown. The process cancels heartbeats, attempts resource cleanup, and forces exit with code 1 if the shutdown deadline expires. Both timers accept integer milliseconds from 1 through 2,147,483,647. Startup configuration failures identify the invalid setting and exit nonzero. Use `npm.cmd` in Windows PowerShell if execution policy blocks `npm.ps1`.
 
 See [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md), [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md), and [ROADMAP.md](docs/ROADMAP.md).
+
+## Verify Alpaca connectivity
+
+1. Run `npm ci` on Node.js 24. Copy `.env.example` to the ignored `.env` file in the repository root.
+2. Set `BROKERAGE_PROVIDER=ALPACA` and `MARKET_DATA_PROVIDER=ALPACA`. Enter your Alpaca **paper** key ID and secret in `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`. Keep `EXECUTION_MODE=PAPER` and `ALPACA_DATA_FEED=iex`. `ALPACA_VERIFY_SYMBOL` defaults to `SPY`, a connectivity fixture.
+3. Run `npm.cmd run verify:alpaca` on Windows or `npm run verify:alpaca` on Linux. The diagnostic loads the file using Node's native environment-file option. Existing shell variables take precedence.
+
+The diagnostic validates the paper account payload and reports a position count, market state, quote and trade observation times, and the size of one historical sample. It exits nonzero on failure or insufficient fixture data. Observation times may predate the request. For normal compiled startup with a local environment file, use `node --env-file-if-exists=.env dist/main.js`. Startup configures the readers and the diagnostic invokes them explicitly.
+
+See the [Milestone 01 record](docs/milestones/M01-PROVIDER-CONNECTIVITY.md) for supported endpoints, configuration bounds, and verification status.

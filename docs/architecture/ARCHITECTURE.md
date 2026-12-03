@@ -69,4 +69,10 @@ The compiled ESM process targets Windows development and a headless Debian 13 se
 
 ## Implemented versus planned
 
-Implemented: strict configuration, structured redacted logging, composition root, lifecycle state machine, heartbeat, signal shutdown, foundational contracts, and deterministic tests. Planned: every market, AI, brokerage, strategy, risk-calculation, execution, database, accounting, reporting, dashboard, and deployment capability described above.
+Milestone 01 introduces provider-neutral brokerage and market-data readers, composed with Alpaca adapters behind an optional configuration boundary. The host owns the reader lifetime. Shutdown aborts in-flight fetches and retry delays. Adapter initialization performs no I/O, and reads are invoked by the separate connectivity diagnostic or an application consumer. Provider wire types stay in the infrastructure layer.
+
+Alpaca transport uses fixed paper and data origins, GET-only routing, explicit IEX feed selection, and validated response projections. Monetary values are strings, with numeric JSON tokens captured before any rounded number representation can reach the domain. See the [Milestone 01 record](../milestones/M01-PROVIDER-CONNECTIVITY.md).
+
+Each historical page is validated as a unit. Prices must be positive and form a consistent OHLC range, volume must be positive, and observation timestamps must increase strictly within the inclusive request interval. Pagination consumers are responsible for continuity and duplicate detection across pages.
+
+Implemented foundations include strict configuration, structured redacted logging, composition, lifecycle, heartbeat, signal shutdown, foundational contracts, and deterministic tests. Continuous monitoring, AI orchestration, strategies, risk calculation, execution, persistence, accounting, reporting, dashboards, and deployment automation remain planned.

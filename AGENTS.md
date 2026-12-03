@@ -18,6 +18,7 @@
 - Use TypeScript strict mode, ESM with explicit `.js` import suffixes, small cohesive modules, immutable contracts, UTC ISO-8601 timestamps, and dependency injection through the composition root.
 - Validate all runtime boundaries. Never log secrets; add redaction for new sensitive fields. Commit no credentials, tokens, `.env` files, or runtime financial data.
 - Log fixed operation messages and approved metadata. Use the safe error serializer for structured errors and keep raw messages, stacks, causes, and external responses out of logs.
+- Constrain provider transports to reviewed HTTPS destinations and approved endpoint/method pairs. Prevent credential-bearing redirects, validate provider inputs and responses, and keep authenticated diagnostics owner-invoked.
 - Add deterministic tests for success and failure paths. Tests must not require networks, credentials, real accounts, real transactions, sleeps, or uncontrolled time.
 - Keep README, architecture, ADRs, roadmap, and milestone records aligned with material changes.
 - Before handing off, run `npm run check`, report unresolved issues truthfully, and never mark owner approval yourself.

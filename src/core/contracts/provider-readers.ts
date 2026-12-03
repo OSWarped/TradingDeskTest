@@ -1,0 +1,87 @@
+export interface AccountSummary {
+  readonly status: string;
+  readonly currency: string;
+  readonly cash: string;
+  readonly equity: string;
+  readonly portfolioValue: string;
+  readonly buyingPower: string;
+  readonly tradingBlocked: boolean;
+  readonly accountBlocked: boolean;
+  readonly transfersBlocked: boolean;
+}
+
+export interface PortfolioPosition {
+  readonly symbol: string;
+  readonly quantity: string;
+  readonly side: 'long' | 'short';
+  readonly averageEntryPrice: string;
+  readonly marketValue: string;
+  readonly unrealizedProfitLoss: string;
+}
+
+export interface MarketClock {
+  readonly observedAt: string;
+  readonly isOpen: boolean;
+  readonly nextOpen: string;
+  readonly nextClose: string;
+}
+
+export interface MarketObservation {
+  readonly provider: string;
+  readonly feed: string;
+  readonly symbol: string;
+  readonly observedAt: string;
+  readonly receivedAt: string;
+}
+
+export interface StockQuote extends MarketObservation {
+  readonly bidPrice: string | null;
+  readonly askPrice: string | null;
+  readonly bidSize: string;
+  readonly askSize: string;
+}
+
+export interface StockTrade extends MarketObservation {
+  readonly tradePrice: string;
+  readonly size: string;
+}
+
+export interface HistoricalBar extends MarketObservation {
+  readonly open: string;
+  readonly high: string;
+  readonly low: string;
+  readonly close: string;
+  readonly volume: string;
+}
+
+export interface HistoricalBarsRequest {
+  readonly symbol: string;
+  readonly timeframe: '1Min' | '5Min' | '1Hour' | '1Day';
+  readonly start: string;
+  readonly end: string;
+  readonly limit: number;
+  readonly pageToken?: string;
+}
+
+export interface HistoricalBarsPage {
+  readonly bars: readonly HistoricalBar[];
+  readonly nextPageToken: string | null;
+}
+
+export interface BrokerageReader {
+  readonly provider: string;
+  getAccount(signal?: AbortSignal): Promise<AccountSummary>;
+  getPositions(signal?: AbortSignal): Promise<readonly PortfolioPosition[]>;
+  getMarketClock(signal?: AbortSignal): Promise<MarketClock>;
+}
+
+export interface MarketDataReader {
+  readonly provider: string;
+  readonly feed: string;
+  getLatestQuote(symbol: string, signal?: AbortSignal): Promise<StockQuote | null>;
+  getLatestTrade(symbol: string, signal?: AbortSignal): Promise<StockTrade | null>;
+  getHistoricalBars(
+    request: HistoricalBarsRequest,
+    signal?: AbortSignal,
+  ): Promise<HistoricalBarsPage>;
+}
