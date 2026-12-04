@@ -1,4 +1,8 @@
-import { composeApplication, composeProviders } from './app/composition-root.js';
+import {
+  composeApplication,
+  composeOperationalApi,
+  composeProviders,
+} from './app/composition-root.js';
 import { ConfigurationError, loadConfig } from './config/config.js';
 import { createLogger } from './infrastructure/logging/logger.js';
 import { runProcessLifecycle } from './infrastructure/process-lifecycle.js';
@@ -9,7 +13,12 @@ async function main(): Promise<void> {
   const logger = createLogger(config);
   const providers = composeProviders(loadProviderConfig());
   await runProcessLifecycle(
-    composeApplication(config, logger, [], providers),
+    composeApplication(
+      config,
+      logger,
+      process.argv.includes('--api') ? [composeOperationalApi(providers, '0.0.0')] : [],
+      providers,
+    ),
     config.shutdownTimeoutMs,
     logger,
   );

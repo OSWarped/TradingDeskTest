@@ -49,3 +49,26 @@ See [PROJECT_CHARTER.md](docs/PROJECT_CHARTER.md), [ARCHITECTURE.md](docs/archit
 The diagnostic validates the paper account payload and reports a position count, market state, quote and trade observation times, and the size of one historical sample. It exits nonzero on failure or insufficient fixture data. Observation times may predate the request. For normal compiled startup with a local environment file, use `node --env-file-if-exists=.env dist/main.js`. Startup configures the readers and the diagnostic invokes them explicitly.
 
 See the [Milestone 01 record](docs/milestones/M01-PROVIDER-CONNECTIVITY.md) for supported endpoints, configuration bounds, and verification status.
+
+## M02.5 browser command center (owner approved)
+
+The isolated `feature/m02-5-command-center` branch adds a React/Vite browser application built only on the approved M01 baseline. It provides a fictional demonstration command center and locally persisted sandbox drafts; it does not integrate the unapproved M02 monitoring implementation.
+
+```powershell
+npm.cmd install
+npm.cmd run dev:web
+```
+
+Open `http://127.0.0.1:5173`. Use **Investment Objectives** to save an objective draft and **Strategy Workshop** to create versioned strategy configurations. Browser state is validated and stored under the versioned `tradingdesk.sandbox.v1` local-storage key. It is not an authoritative financial system of record and must never contain credentials or operational financial data.
+
+- `npm.cmd run test:web` runs browser component and persistence tests.
+- `npm.cmd run build:web` creates the static production bundle in `dist-web/`.
+- `npm.cmd run check` runs formatting, linting, strict types, all server and browser tests, and both builds.
+
+Data modes are visibly separated: `DEMONSTRATION` is fixed fictional content, `SANDBOX` is owner-created local configuration, `OPERATIONAL_READ_ONLY` is a typed future integration contract, and unavailable capabilities fail closed. No brokerage mutation, agent execution, authoritative backtest, strategy promotion, risk authorization, or live-trading control exists.
+
+See [M02.5 Command Center](docs/milestones/M02-5-COMMAND-CENTER.md) for architecture, routes, dependency choices, security boundaries, and integration requirements.
+
+For the loopback read-only operational API, run `npm.cmd run api` alongside Vite and select **Show operational**. See the [M02.5B operational API record](docs/milestones/M02-5B-OPERATIONAL-API.md) for endpoint limits, development commands, and owner-run verification.
+
+The owner approved the frontend feature-branch baseline on 2026-12-03. The [review and approval record](docs/milestones/M02-5AB-REMEDIATION.md) documents the verified scope and remaining limitations.

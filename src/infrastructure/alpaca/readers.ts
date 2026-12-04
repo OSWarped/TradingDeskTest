@@ -6,6 +6,7 @@ import type {
 } from '../../core/contracts/provider-readers.js';
 import { AlpacaError, type AlpacaTransport, JsonNumber, symbolPattern } from './transport.js';
 import { compareBarTimes, validBarPrices } from './bar-comparison.js';
+import { historicalCursor } from '../../core/contracts/historical-cursor.js';
 
 const symbol = z.string().regex(symbolPattern);
 const decimal = z
@@ -33,11 +34,6 @@ const timestamp = z.iso
     const fraction = /\.(\d+)/.exec(value)?.[1];
     return instant.replace(/\.\d+Z$/, fraction ? `.${fraction}Z` : 'Z');
   });
-const pageToken = z
-  .string()
-  .min(1)
-  .max(1024)
-  .regex(/^[!-~]+$/);
 const absentPrice = (value: string) => /^0+(?:\.0+)?(?:[eE][+-]?\d+)?$/.test(value);
 const accountSchema = z
   .object({
@@ -131,7 +127,7 @@ const barsRequest = z
     start: barTimestamp,
     end: barTimestamp,
     limit: z.number().int().min(1).max(500),
-    pageToken: pageToken.optional(),
+    pageToken: historicalCursor.optional(),
   })
   .refine(({ start, end }) => compareBarTimes(start, end) <= 0);
 const provider = 'alpaca';
@@ -210,7 +206,7 @@ export function createMarketDataReader(transport: AlpacaTransport): MarketDataRe
         z
           .object({
             bars: z.partialRecord(z.literal(ticker), z.array(bar).max(limit)).nullable(),
-            next_page_token: pageToken.nullable(),
+            next_page_token: historicalCursor.nullable(),
           })
           .refine((page) => {
             if (token && token === page.next_page_token) return false;
