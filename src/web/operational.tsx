@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
+import { Candles } from './financial-chart.js';
 import { z } from 'zod';
+import {
+  bidAskSpread,
+  calendarPreset,
+  formatMoney,
+  localTimestamp,
+} from './market-presentation.js';
+import { watchlistSchema, type MissionDraft } from './contracts.js';
+import { InstrumentResearch } from './instrument-research.js';
+import type { InstrumentDraftController } from './use-instrument-draft.js';
 import {
   barsQuery,
   endpoints,
@@ -149,7 +159,15 @@ function Readout({
       </button>
       <p role="status">
         {state.error ?? (state.refreshedAt ? '' : 'Loading…')}
-        {state.refreshedAt && ' Last successful refresh ' + state.refreshedAt}
+        {state.refreshedAt && (
+          <>
+            {' '}
+            Last successful refresh{' '}
+            <time dateTime={state.refreshedAt} title={state.refreshedAt}>
+              {localTimestamp(state.refreshedAt)}
+            </time>
+          </>
+        )}
         {state.stale && ' · Stale data'}
       </p>
     </div>
@@ -162,37 +180,97 @@ export function OperationalOverview({ portfolio = false }: { portfolio?: boolean
   const clock = useSnapshot('market/clock', '', !portfolio);
   const health = useSnapshot('health', '', !portfolio);
   const [ascending, setAscending] = useState(true);
+  const refresh = () => {
+    account.refresh();
+    positions.refresh();
+    if (!portfolio) {
+      clock.refresh();
+      health.refresh();
+    }
+  };
+  const financial = [
+    ['Account equity', account.data?.equity],
+    ['Available cash', account.data?.cash],
+    ['Brokerage-reported buying power', account.data?.buyingPower],
+  ] as const;
   return (
-    <div className="page">
-      <h1>{portfolio ? 'Portfolio' : 'Command Center'}</h1>
-      <section className="card">
-        <h2>Paper account</h2>
-        <Readout state={account} />
-        <dl>
-          {(['equity', 'cash', 'buyingPower'] as const).map((field) => (
-            <div key={field}>
-              <dt>{field}</dt>
-              <dd>
-                {account.data ? account.data[field] + ' ' + account.data.currency : 'Unavailable'}
-              </dd>
-            </div>
-          ))}
-          <div>
-            <dt>Position count</dt>
-            <dd>{positions.data?.length ?? 'Unavailable'}</dd>
-          </div>
-        </dl>
+    <div className="page operational-terminal">
+      <div className="page-title">
+        <div>
+          <span>Operational overview · Paper account</span>
+          <h1>{portfolio ? 'Portfolio' : 'Command Center'}</h1>
+        </div>
+        <button className="secondary" onClick={refresh}>
+          Refresh
+        </button>
+      </div>
+      <div className="terminal-metrics">
+        {financial.map(([label, value]) => (
+          <section key={label} className="card terminal-metric">
+            <h2>{label}</h2>
+            <strong title={value}>
+              {value !== undefined && account.data
+                ? formatMoney(value, account.data.currency)
+                : account.error
+                  ? 'Unavailable'
+                  : 'Loading…'}
+            </strong>
+          </section>
+        ))}
+        <section className="card terminal-metric">
+          <h2>Open positions</h2>
+          <strong>
+            {positions.data?.length ?? (positions.error ? 'Unavailable' : 'Loading…')}
+          </strong>
+        </section>
+      </div>
+      <section className="card terminal-status">
         {!portfolio && (
-          <p>
-            API health {health.data?.status ?? 'Unavailable'} · Market{' '}
-            {clock.data ? (clock.data.isOpen ? 'open' : 'closed') : 'unavailable'}
-          </p>
+          <div>
+            <h2>Market session</h2>
+            <strong>
+              {clock.data ? (clock.data.isOpen ? 'Market open' : 'Market closed') : 'Unavailable'}
+            </strong>
+            <p>
+              {clock.error ??
+                (clock.data ? localTimestamp(clock.data.observedAt) : 'Checking market clock…')}
+            </p>
+          </div>
         )}
-        {!portfolio && <Readout state={clock} />}
+        {!portfolio && (
+          <div>
+            <h2>System connectivity</h2>
+            <strong>
+              {health.error
+                ? 'API unavailable'
+                : health.data?.status === 'OK'
+                  ? 'API reachable'
+                  : 'Checking API…'}
+            </strong>
+            <p>{health.error ?? 'Loopback read-only service'}</p>
+          </div>
+        )}
+        <div>
+          <h2>Account freshness</h2>
+          <strong>
+            {account.stale
+              ? 'Stale snapshot'
+              : account.error
+                ? 'Unavailable'
+                : account.refreshedAt
+                  ? 'Snapshot received'
+                  : 'Waiting for snapshot'}
+          </strong>
+          <p>
+            {account.error ??
+              (account.refreshedAt ? localTimestamp(account.refreshedAt) : 'No refresh yet')}
+          </p>
+        </div>
+        {positions.error && <p role="status">{positions.error}</p>}
       </section>
       <section className="card">
         <h2>Positions</h2>
-        <Readout state={positions} />
+        {positions.stale && <p role="status">Position data is stale.</p>}
         {positions.data?.length === 0 && <p>No open positions.</p>}
         {portfolio && !!positions.data?.length && (
           <div className="table-scroll">
@@ -266,224 +344,364 @@ export function Diagnostics() {
   );
 }
 
-type Bar = Payload<'market/bars'>['bars'][number];
-function Candles({ bars }: { bars: readonly Bar[] }) {
-  // M01 validates strict chronological order within each provider page.
-  const max = Math.max(...bars.map((b) => Number(b.high)));
-  const min = Math.min(...bars.map((b) => Number(b.low)));
-  const volume = Math.max(1, ...bars.map((b) => Number(b.volume)));
-  const y = (price: string) => 12 + ((max - Number(price)) / (max - min || 1)) * 145;
-  const width = 640 / bars.length;
-  return (
-    <svg
-      viewBox="0 0 660 220"
-      role="img"
-      aria-label="Provider OHLC candles and volume, one mark per returned bar"
-    >
-      {bars.map((bar, index) => {
-        const x = 10 + (index + 0.5) * width;
-        const color = Number(bar.close) >= Number(bar.open) ? '#47d7a0' : '#ff6b78';
-        const height = (Number(bar.volume) / volume) * 44;
-        return (
-          <g key={bar.observedAt}>
-            <title>
-              {bar.observedAt +
-                ' O ' +
-                bar.open +
-                ' H ' +
-                bar.high +
-                ' L ' +
-                bar.low +
-                ' C ' +
-                bar.close +
-                ' V ' +
-                bar.volume}
-            </title>
-            <line x1={x} x2={x} y1={y(bar.high)} y2={y(bar.low)} stroke={color} />
-            <rect
-              x={x - width * 0.3}
-              width={width * 0.6}
-              y={Math.min(y(bar.close), y(bar.open))}
-              height={Math.max(1, Math.abs(y(bar.close) - y(bar.open)))}
-              fill={color}
-            />
-            <rect
-              x={x - width * 0.3}
-              width={width * 0.6}
-              y={215 - height}
-              height={height}
-              fill={color}
-              opacity=".6"
-            />
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-export function MarketMonitor() {
+export function MarketMonitor({
+  watchlist,
+  mission,
+  onSaveWatchlist,
+  research,
+}: {
+  watchlist?: readonly string[] | undefined;
+  mission?: MissionDraft | undefined;
+  onSaveWatchlist?: (value: string[]) => boolean;
+  research?: InstrumentDraftController;
+} = {}) {
   const [ticker, setTicker] = useState('SPY');
   const [interval, setInterval] = useState('1Day');
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
+  const [start, setStart] = useState(() => calendarPreset(7).start);
+  const [end, setEnd] = useState(() => calendarPreset(7).end);
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<{ symbol: string; query: string }>();
   const [page, setPage] = useState('');
+  const [watchDraft, setWatchDraft] = useState<string[]>();
+  const [watchInput, setWatchInput] = useState('');
+  const [watchError, setWatchError] = useState('');
+  const watched = watchDraft ?? watchlist ?? [];
+  const saveWatchlist = (next: readonly string[]) => {
+    const parsed = watchlistSchema.safeParse(next);
+    if (!parsed.success) {
+      setWatchError('Use up to 20 unique supported symbols.');
+      return;
+    }
+    const saved = onSaveWatchlist?.(parsed.data) === true;
+    setWatchDraft(saved ? undefined : parsed.data);
+    setWatchError(saved ? '' : 'Watchlist changes are unsaved. Retry when storage is available.');
+  };
+  const load = (instrument: string) => {
+    const input = {
+      symbol: instrument.trim().toUpperCase(),
+      timeframe: interval,
+      ...utcCalendarRange(start, end),
+      limit: '200',
+    };
+    if (!barsQuery.safeParse(input).success) {
+      setError('Enter a valid symbol and a UTC date range of up to 31 days.');
+      return;
+    }
+    const select = () => {
+      setError('');
+      setPage('');
+      setTicker(input.symbol);
+      setSelection({ symbol: input.symbol, query: '?' + new URLSearchParams(input).toString() });
+    };
+    if (research?.draft && research.draft.research.instrument !== input.symbol) {
+      setTicker(selection?.symbol ?? research.draft.research.instrument);
+      research.leave(select);
+    } else select();
+  };
   const latest = selection
     ? '?' + new URLSearchParams({ symbol: selection.symbol }).toString()
     : '';
   const quote = useSnapshot('market/quotes', latest, !!selection);
   const trade = useSnapshot('market/trades/latest', latest, !!selection);
   const bars = useSnapshot('market/bars', selection ? selection.query + page : '', !!selection);
+  const clock = useSnapshot('market/clock', '', !!selection);
   return (
-    <div className="page">
-      <h1>Market Monitor</h1>
-      <p>Approved IEX snapshots. Continuous monitoring is unavailable.</p>
-      <form
-        className="card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const input = {
-            symbol: ticker.trim().toUpperCase(),
-            timeframe: interval,
-            ...utcCalendarRange(start, end),
-            limit: '200',
-          };
-          if (!symbol.safeParse(input.symbol).success || !barsQuery.safeParse(input).success) {
-            setError('Enter a valid symbol and a UTC date range of up to 31 days.');
-            return;
-          }
-          setError('');
-          setPage('');
-          setSelection({
-            symbol: input.symbol,
-            query: '?' + new URLSearchParams(input).toString(),
-          });
-        }}
-      >
-        <div className="form-grid">
-          <label>
-            Symbol
-            <input
-              value={ticker}
-              maxLength={10}
-              onChange={(e) => {
-                setTicker(e.target.value);
-              }}
-            />
-          </label>
-          <label>
-            Timeframe
-            <select
-              value={interval}
-              onChange={(e) => {
-                setInterval(e.target.value);
+    <div className="page operational-terminal">
+      <div className="page-title">
+        <div>
+          <span>Instrument research · IEX snapshots</span>
+          <h1>Market Monitor</h1>
+        </div>
+        {selection && research && (
+          <button
+            onClick={() => {
+              research.open(selection.symbol);
+            }}
+          >
+            Research Instrument
+          </button>
+        )}
+      </div>
+      <div className={onSaveWatchlist ? 'terminal-market-layout' : undefined}>
+        {onSaveWatchlist && (
+          <section className="card terminal-watchlist" aria-label="Research watchlist">
+            <h2>Research watchlist</h2>
+            <p>Local browser list. Streaming subscriptions are managed separately.</p>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const normalized = watchInput.trim().toUpperCase();
+                if (!symbol.safeParse(normalized).success) {
+                  setWatchError('Enter a supported symbol.');
+                  return;
+                }
+                if (watched.includes(normalized)) {
+                  setWatchError('This instrument is already on the watchlist.');
+                  return;
+                }
+                if (watched.length >= 20) {
+                  setWatchError('Watchlist is limited to 20 instruments.');
+                  return;
+                }
+                setWatchInput('');
+                saveWatchlist([...watched, normalized]);
               }}
             >
-              {timeframe.options.map((value) => (
-                <option key={value}>{value}</option>
+              <label>
+                Watchlist symbol
+                <input
+                  value={watchInput}
+                  maxLength={10}
+                  onChange={(e) => {
+                    setWatchInput(e.target.value);
+                  }}
+                />
+              </label>
+              <button type="submit" className="secondary">
+                Add instrument
+              </button>
+            </form>
+            {!watched.length && <p>No instruments saved.</p>}
+            <ul>
+              {watched.map((item, index) => (
+                <li key={item}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-pressed={selection?.symbol === item}
+                    onClick={() => {
+                      load(item);
+                    }}
+                  >
+                    {item}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-label={'Move ' + item + ' earlier'}
+                    disabled={index === 0}
+                    onClick={() => {
+                      const next = [...watched];
+                      next.splice(index, 1);
+                      next.splice(index - 1, 0, item);
+                      saveWatchlist(next);
+                    }}
+                  >
+                    Earlier
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-label={'Remove ' + item}
+                    onClick={() => {
+                      saveWatchlist(watched.filter((value) => value !== item));
+                    }}
+                  >
+                    Remove
+                  </button>
+                </li>
               ))}
-            </select>
-          </label>
-          <label>
-            Start UTC
-            <input
-              required
-              type="date"
-              value={start}
-              onChange={(e) => {
-                setStart(e.target.value);
-              }}
-            />
-          </label>
-          <label>
-            End date (UTC, inclusive)
-            <input
-              required
-              type="date"
-              value={end}
-              onChange={(e) => {
-                setEnd(e.target.value);
-              }}
-            />
-          </label>
-        </div>
-        <button type="submit">Load market data</button>
-        {error && <p role="alert">{error}</p>}
-      </form>
-      {selection && (
-        <>
-          <div className="grid two">
-            <section className="card">
-              <h2>{selection.symbol} quote</h2>
-              <Readout state={quote} />
-              <p>
-                {quote.data
-                  ? 'Bid ' +
-                    (quote.data.bidPrice ?? 'unavailable') +
-                    ' · Ask ' +
-                    (quote.data.askPrice ?? 'unavailable') +
-                    ' · ' +
-                    quote.data.feed +
-                    ' · ' +
-                    quote.data.observedAt
-                  : quote.data === null
-                    ? 'No quote returned.'
-                    : ''}
-              </p>
-              {quote.data && quote.now - Date.parse(quote.data.observedAt) > 120000 && (
-                <p>Source observation older than 2 minutes.</p>
-              )}
-            </section>
-            <section className="card">
-              <h2>{selection.symbol} trade</h2>
-              <Readout state={trade} />
-              <p>
-                {trade.data
-                  ? trade.data.tradePrice +
-                    ' × ' +
-                    trade.data.size +
-                    ' · ' +
-                    trade.data.feed +
-                    ' · ' +
-                    trade.data.observedAt
-                  : trade.data === null
-                    ? 'No trade returned.'
-                    : ''}
-              </p>
-              {trade.data && trade.now - Date.parse(trade.data.observedAt) > 120000 && (
-                <p>Source observation older than 2 minutes.</p>
-              )}
-            </section>
-          </div>
-          <section className="card">
-            <h2>Historical bars and volume</h2>
-            <Readout state={bars} />
-            {bars.data &&
-              (bars.data.bars.length ? (
-                <>
-                  <p>Feed {bars.data.bars[0]?.feed} · UTC source timestamps</p>
-                  <Candles bars={bars.data.bars} />
-                </>
-              ) : (
-                <p>No bars returned for this range.</p>
-              ))}
-            {bars.data?.nextPageToken && (
+            </ul>
+            {watchError && <p role="status">{watchError}</p>}
+            {watchDraft && (
               <button
+                className="secondary"
                 onClick={() => {
-                  setPage(
-                    '&' +
-                      new URLSearchParams({ pageToken: bars.data?.nextPageToken ?? '' }).toString(),
-                  );
+                  saveWatchlist(watchDraft);
                 }}
               >
-                Next page
+                Retry watchlist save
               </button>
             )}
           </section>
-        </>
-      )}
+        )}
+        <div className="market-content">
+          <p className="terminal-subtle">
+            Continuous monitoring unavailable. Quotes and trades are reported observations.
+          </p>
+          <form
+            className="card"
+            onSubmit={(event) => {
+              event.preventDefault();
+              load(ticker);
+            }}
+          >
+            <div className="form-grid">
+              <label>
+                Symbol
+                <input
+                  value={ticker}
+                  maxLength={10}
+                  onChange={(e) => {
+                    setTicker(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Timeframe
+                <select
+                  value={interval}
+                  onChange={(e) => {
+                    setInterval(e.target.value);
+                  }}
+                >
+                  {timeframe.options.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Start UTC
+                <input
+                  required
+                  type="date"
+                  value={start}
+                  onChange={(e) => {
+                    setStart(e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                End date (UTC, inclusive)
+                <input
+                  required
+                  type="date"
+                  value={end}
+                  onChange={(e) => {
+                    setEnd(e.target.value);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="actions">
+              <button type="submit">Load market data</button>
+              {[1, 7, 30].map((days) => (
+                <button
+                  type="button"
+                  className="secondary"
+                  key={days}
+                  onClick={() => {
+                    const range = calendarPreset(days);
+                    setStart(range.start);
+                    setEnd(range.end);
+                  }}
+                >
+                  {days === 1 ? 'Today UTC' : String(days) + ' days UTC'}
+                </button>
+              ))}
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </form>
+          {research?.draft && (
+            <InstrumentResearch draft={research.draft} existing={mission} controller={research} />
+          )}
+          {selection && (
+            <>
+              <div className="grid two">
+                <section className="card">
+                  <h2>{selection.symbol} quote</h2>
+                  <Readout state={quote} />
+                  {quote.data ? (
+                    <dl>
+                      <div>
+                        <dt>Bid</dt>
+                        <dd>{quote.data.bidPrice ?? 'Unavailable'}</dd>
+                      </div>
+                      <div>
+                        <dt>Ask</dt>
+                        <dd>{quote.data.askPrice ?? 'Unavailable'}</dd>
+                      </div>
+                      <div>
+                        <dt>Bid–ask spread</dt>
+                        <dd>
+                          {bidAskSpread(quote.data.bidPrice, quote.data.askPrice) ?? 'Unavailable'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Source · {quote.data.feed.toUpperCase()}</dt>
+                        <dd title={quote.data.observedAt}>
+                          {localTimestamp(quote.data.observedAt)}
+                        </dd>
+                      </div>
+                    </dl>
+                  ) : quote.data === null ? (
+                    <p>No quote returned.</p>
+                  ) : null}
+                  {quote.data && quote.now - Date.parse(quote.data.observedAt) > 120000 && (
+                    <p className="stale-observation">Stale observation · older than 2 minutes</p>
+                  )}
+                </section>
+                <section className="card">
+                  <h2>{selection.symbol} trade</h2>
+                  <Readout state={trade} />
+                  {trade.data ? (
+                    <dl>
+                      <div>
+                        <dt>Last reported trade</dt>
+                        <dd>{trade.data.tradePrice}</dd>
+                      </div>
+                      <div>
+                        <dt>Trade quantity</dt>
+                        <dd>{trade.data.size}</dd>
+                      </div>
+                      <div>
+                        <dt>Source · {trade.data.feed.toUpperCase()}</dt>
+                        <dd title={trade.data.observedAt}>
+                          {localTimestamp(trade.data.observedAt)}
+                        </dd>
+                      </div>
+                    </dl>
+                  ) : trade.data === null ? (
+                    <p>No trade returned.</p>
+                  ) : null}
+                  <p>
+                    {clock.data
+                      ? clock.data.isOpen
+                        ? 'Market open'
+                        : 'Market closed'
+                      : 'Market session unavailable'}
+                  </p>
+                  {trade.data && trade.now - Date.parse(trade.data.observedAt) > 120000 && (
+                    <p className="stale-observation">Stale observation · older than 2 minutes</p>
+                  )}
+                </section>
+              </div>
+              <section className="card">
+                <h2>Historical bars and volume</h2>
+                <Readout state={bars} />
+                {bars.data &&
+                  (bars.data.bars.length ? (
+                    <>
+                      <p>
+                        Feed {bars.data.bars[0]?.feed.toUpperCase()} · UTC source timestamps ·{' '}
+                        {new URLSearchParams(selection.query).get('timeframe')} ·{' '}
+                        {new URLSearchParams(selection.query).get('start')?.slice(0, 10)} through{' '}
+                        {new URLSearchParams(selection.query).get('end')?.slice(0, 10)}
+                      </p>
+                      <Candles key={selection.query + page} bars={bars.data.bars} />
+                    </>
+                  ) : (
+                    <p>No bars returned for this range.</p>
+                  ))}
+                {bars.data?.nextPageToken && (
+                  <button
+                    onClick={() => {
+                      setPage(
+                        '&' +
+                          new URLSearchParams({
+                            pageToken: bars.data?.nextPageToken ?? '',
+                          }).toString(),
+                      );
+                    }}
+                  >
+                    Next page
+                  </button>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -72,3 +72,5 @@ See [M02.5 Command Center](docs/milestones/M02-5-COMMAND-CENTER.md) for architec
 For the loopback read-only operational API, run `npm.cmd run api` alongside Vite and select **Show operational**. See the [M02.5B operational API record](docs/milestones/M02-5B-OPERATIONAL-API.md) for endpoint limits, development commands, and owner-run verification.
 
 The owner approved the frontend feature-branch baseline on 2026-12-03. The [review and approval record](docs/milestones/M02-5AB-REMEDIATION.md) documents the verified scope and remaining limitations.
+
+The owner separately approved M02.5D on 2026-12-03 for the `feature/m02-5d-operational-experience` baseline, tagged `m02-5d-approved`. It adds the interactive operational chart, local watchlist, and sandbox research-draft workflow. The [M02.5D review and approval record](docs/milestones/M02-5D-OPERATIONAL-EXPERIENCE.md) documents FE-07 and FE-08, the final quality gates, and the feature-branch scope.

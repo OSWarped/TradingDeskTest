@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import { Diagnostics, MarketMonitor, OperationalOverview } from './operational.js';
 import { missionDraft, strategyDraft } from './contracts.js';
+import { useInstrumentDraft } from './use-instrument-draft.js';
 import {
   Activity,
   Bot,
@@ -113,6 +114,7 @@ const challengers = [
 ];
 
 export function App() {
+  const navigate = useNavigate();
   const [operational, setOperational] = useState(
     () => new URLSearchParams(window.location.search).get('mode') === 'operational',
   );
@@ -122,9 +124,15 @@ export function App() {
   const [store, setStoreState] = useState(loaded.store);
   const expected = useRef(loaded.raw);
   const [failed, setFailed] = useState<SandboxStore>();
-  const setStore: SaveSandbox = (next) => {
+  const [watchlistRecovery, setWatchlistRecovery] = useState(loaded.watchlistRecovery);
+  const [watchlistResetStatus, setWatchlistResetStatus] = useState('');
+  const persistStore = (next: SandboxStore, resetWatchlist = false) => {
     try {
-      expected.current = saveStore(next, expected.current ?? null);
+      expected.current = saveStore(
+        next,
+        expected.current ?? null,
+        resetWatchlist ? undefined : watchlistRecovery,
+      );
       setStoreState(next);
       setFailed(undefined);
       return true;
@@ -133,6 +141,8 @@ export function App() {
       return false;
     }
   };
+  const setStore: SaveSandbox = (next) => persistStore(next);
+  const research = useInstrumentDraft(store.mission, (mission) => setStore({ ...store, mission }));
   return (
     <div className="app">
       <aside className={`${collapsed ? 'collapsed' : ''} ${mobile ? 'open' : ''}`}>
@@ -160,7 +170,22 @@ export function App() {
                 <NavLink
                   key={to}
                   to={to}
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (
+                      research.draft &&
+                      to !== '/market' &&
+                      !event.metaKey &&
+                      !event.ctrlKey &&
+                      !event.shiftKey &&
+                      !event.altKey
+                    ) {
+                      event.preventDefault();
+                      research.leave(() => {
+                        setMobile(false);
+                        void navigate(to);
+                      });
+                      return;
+                    }
                     setMobile(false);
                   }}
                 >
@@ -199,7 +224,9 @@ export function App() {
           <button
             className="secondary"
             onClick={() => {
-              setOperational(!operational);
+              research.leave(() => {
+                setOperational(!operational);
+              });
             }}
           >
             {operational ? 'Show demonstration' : 'Show operational'}
@@ -213,12 +240,61 @@ export function App() {
             </div>
           )}
         </header>
-        {!operational && loaded.warning && (
+        {loaded.warning && (
           <p className="notice" role="alert">
             {loaded.warning}
           </p>
         )}
-        {!operational && failed && (
+        {watchlistRecovery && (
+          <section className="notice" role="alert">
+            The saved research watchlist is invalid and has been isolated. Other valid sandbox
+            records are available. Reset replaces only the watchlist with an empty list.
+            <div className="actions">
+              <button
+                className="secondary"
+                onClick={() => {
+                  downloadDraft('tradingdesk-invalid-watchlist.json', watchlistRecovery.original);
+                }}
+              >
+                Export invalid watchlist
+              </button>
+              <button
+                className="secondary"
+                onClick={() => {
+                  if (persistStore({ ...store, watchlist: [] }, true)) {
+                    setWatchlistRecovery(undefined);
+                    setWatchlistResetStatus(
+                      'Watchlist reset saved. Other valid sandbox records were kept.',
+                    );
+                  }
+                }}
+              >
+                Reset watchlist
+              </button>
+            </div>
+          </section>
+        )}
+        {watchlistResetStatus && (
+          <p className="notice" role="status">
+            {watchlistResetStatus}
+          </p>
+        )}
+        {research.pending && (
+          <section className="notice" role="alertdialog" aria-label="Unsaved research draft">
+            <p>Keep your research draft before continuing?</p>
+            {research.status && <p role="status">{research.status}</p>}
+            <div className="actions">
+              <button onClick={research.save}>Save draft and continue</button>
+              <button className="secondary" onClick={research.discard}>
+                Discard changes and continue
+              </button>
+              <button className="secondary" onClick={research.cancel}>
+                Cancel transition
+              </button>
+            </div>
+          </section>
+        )}
+        {failed && (
           <div className="notice" role="alert">
             Sandbox save failed. Your changes are unsaved. Retry after restoring storage access. If
             saved data changed in another tab, export your draft before reloading.
@@ -243,7 +319,23 @@ export function App() {
               operational ? <OperationalOverview key="portfolio" portfolio /> : <Unavailable />
             }
           />
-          <Route path="/market" element={operational ? <MarketMonitor /> : <Unavailable />} />
+          <Route
+            path="/market"
+            element={
+              operational ? (
+                <MarketMonitor
+                  watchlist={store.watchlist}
+                  mission={store.mission}
+                  {...(!watchlistRecovery && {
+                    onSaveWatchlist: (watchlist: string[]) => setStore({ ...store, watchlist }),
+                  })}
+                  research={research}
+                />
+              ) : (
+                <Unavailable />
+              )
+            }
+          />
           <Route path="/diagnostics" element={operational ? <Diagnostics /> : <Unavailable />} />
           {operational ? (
             <Route path="*" element={<Unavailable />} />
@@ -624,7 +716,7 @@ function Missions({ store, setStore }: { store: SandboxStore; setStore: SaveSand
               return;
             }
             setMessage('');
-            if (!setStore({ ...store, mission: result.data })) return;
+            if (!setStore({ ...store, mission: { ...store.mission, ...result.data } })) return;
             setMessage('Sandbox mission saved locally.');
           }}
         >
@@ -633,7 +725,14 @@ function Missions({ store, setStore }: { store: SandboxStore; setStore: SaveSand
       }
     >
       <div className="grid two">
-        <Card title="Mission RM-104">
+        <Card title={store.mission?.research ? 'Sandbox instrument mission' : 'Mission RM-104'}>
+          {store.mission?.research && (
+            <p>
+              {store.mission.research.instrument} · {store.mission.research.objective}
+              {store.mission.research.constraints &&
+                ' · Constraints: ' + store.mission.research.constraints}
+            </p>
+          )}
           <label>
             Mission name
             <input

@@ -789,3 +789,150 @@ textarea {
     justify-content: flex-end;
   }
 }
+.operational-terminal .page-title {
+  margin-bottom: 1.25rem;
+}
+.terminal-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+.terminal-metric {
+  border-top: 2px solid #4d9fff;
+}
+.terminal-metric h2 {
+  min-height: 2.1em;
+  margin-bottom: 0.55rem;
+}
+.terminal-metric strong {
+  font-size: clamp(1.15rem, 2vw, 1.8rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.terminal-status {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.terminal-status h2,
+.terminal-heading h2 {
+  margin: 0 0 0.45rem;
+  font-size: 0.9rem;
+}
+.terminal-status p {
+  margin: 0.45rem 0 0;
+}
+.terminal-market-layout {
+  display: grid;
+  grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.market-content {
+  min-width: 0;
+}
+.market-content > form,
+.research-draft {
+  margin-bottom: 1rem;
+}
+.market-content .grid {
+  margin-top: 1rem;
+}
+.terminal-subtle {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+}
+.terminal-watchlist ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.terminal-watchlist li {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.terminal-watchlist li button {
+  padding: 0.4rem 0.52rem;
+}
+.terminal-watchlist li button:first-child {
+  margin-right: auto;
+}
+.terminal-watchlist button[aria-pressed='true'] {
+  border-color: #4d9fff;
+  color: #9ed0ff;
+}
+.operational-terminal button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.terminal-heading,
+.chart-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.terminal-heading {
+  justify-content: space-between;
+}
+.chart-toolbar span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.terminal-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #081522;
+  border: 1px solid var(--border);
+  touch-action: pan-y;
+  user-select: none;
+  cursor: crosshair;
+}
+.terminal-chart svg:focus-visible {
+  outline: 2px solid #4d9fff;
+  outline-offset: 3px;
+}
+.terminal-chart svg text {
+  font:
+    12px ui-monospace,
+    monospace;
+  fill: #a8bbcf;
+}
+.chart-gridline {
+  stroke: #263b51;
+  stroke-width: 1;
+}
+.chart-crosshair {
+  stroke: #c7defa;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+.chart-tooltip {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  min-height: 2.5em;
+}
+.operational-terminal .stale-observation {
+  color: #f2b84b;
+}
+@media (max-width: 1050px) {
+  .terminal-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 870px) {
+  .terminal-market-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 390px) {
+  .terminal-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
