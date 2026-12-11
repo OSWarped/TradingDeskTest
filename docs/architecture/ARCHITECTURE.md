@@ -75,4 +75,6 @@ Alpaca transport uses fixed paper and data origins, GET-only routing, explicit I
 
 Each historical page is validated as a unit. Prices must be positive and form a consistent OHLC range, volume must be positive, and observation timestamps must increase strictly within the inclusive request interval. Pagination consumers are responsible for continuity and duplicate detection across pages.
 
-Implemented foundations include strict configuration, structured redacted logging, composition, lifecycle, heartbeat, signal shutdown, foundational contracts, and deterministic tests. Continuous monitoring, AI orchestration, strategies, risk calculation, execution, persistence, accounting, reporting, dashboards, and deployment automation remain planned.
+Milestone 02 composes a provider-neutral stream with a bounded market monitor and a SQLite store. The adapter validates whole frames before admission. The monitor processes bounded batches and publishes health summaries. The store commits observations, immutable ingest-time eligibility, latest state, and condition transitions together. Gap pruning cannot remove retained observation eligibility. A gap disarms continuity-dependent conditions until an eligible trade from the current ready session establishes a strict baseline. Known local loss is summarized separately from unknown external loss. [M02 recovery and loss policy](../milestones/M02-REMEDIATION.md)
+
+AI orchestration, strategies, risk calculation, execution, accounting, reporting, dashboards, and deployment automation remain planned.

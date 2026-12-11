@@ -1,0 +1,3 @@
+# ADR 0012 — Queue limits and market gaps
+
+Admit whole validated observation batches into a bounded FIFO. Overflow disconnects the stream, discards uncommitted backlog, and records an uncertain interval. Summarize known discarded data by session, symbol and channel, including both observation and receipt time bounds. Preserve the detection timestamp separately from the earliest known loss. Only eligible observations from the ready session resume current coverage. Historical completeness remains unknown. A write failure stops durable ingestion and surfaces degraded health and any unrecorded known loss.
