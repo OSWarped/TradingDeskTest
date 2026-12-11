@@ -815,3 +815,98 @@ This file cannot contain its own final SHA-256. The value after the step-2 edit 
 - Watermark-two control: rerun the valid restored WAL control on the actual corrected worktree. Expect `AVAILABLE` at watermark 2 and `WAL_SNAPSHOT_SCHEMA_REJECTED` for the incompatible profile before destination allocation. The review's actual-repository attempt (`control.log`) aborted, and only the pinned copy passed.
 - Journal-mode regression: rerun the original journal-mode regression on the actual repository.
 - Gates: run both complete runtime gates, including the signed `qualify.ps1`, on the actual worktree. The step-2 identity comparison agrees with that subsection's claim that v35 preserves all 217 v34 identities and runtime assignments and adds one attested regression. It is a reconstruction from the v34 reports, not a comparison with the exact v34 file. That subsection's claims about the gates, the pinned-fallback runs and the watermark-two control remain unverified.
+
+### Step 3: date independence and launcher audit
+
+Step 3 was run on 2026-12-11 on branch `auto/20261211222256` at HEAD `7e1c69625ec71fc4af2d491f50a22d98a04c5868`, with a clean working tree before this edit. The step-3 starting SHA-256 of this file was `a77a01b12290e5604c2af823adf77e4b23a5d701dde3159f7489f47f25fef6d6`. This is implementation evidence only. It is not acceptance, independent verification or owner approval. No source, test, manifest, script or configuration file was changed. The conclusions below come from a static audit. None of the nine tests was executed in this step (see "Targeted attested-runtime attempt").
+
+#### Fallback reachability
+
+- The only wall-clock source in the child's retention path is `src/infrastructure/persistence/child-entry.ts:103–105`: `synthetic.walMaintenanceCutoff ?? new Date(Date.now() - …)`. The fallback runs only when `walMaintenanceCutoff` is `undefined` or `null`. Grep over `src/infrastructure/persistence` finds no other `Date.now` or `new Date()`.
+- `retentionCutoff()` is called only inside WAL branches: the settlement branch `if (wal)` at `child-entry.ts:252–259` and the idle timer created under `if (wal)` at `child-entry.ts:413–421`. `wal` is true only for the `wal-settlement` and `wal-recovery` modes (`child-entry.ts:75`).
+- The controller requests those modes only when `walQualification` is true and `settlementQualification` and `combinedEvidenceQualification` are also true (`src/infrastructure/persistence/child-controller.ts:223–226`, `583–590`). Every launch, including `start()` and `startRecovery()`, spawns through the single injected `this.dependencies.launch(specification)` call at `child-controller.ts:643`. Each test controller therefore reuses the child source it was built with for every original, restarted and recovery child.
+
+#### Per-test cutoff paths
+
+All references are to `tests/integration/persistence-durable-ack.test.ts`. The shared `launch(...)` helper (lines 374–388) declares `walMaintenanceCutoff: string = fixtureRetentionCutoff` (line 385). A JavaScript default parameter applies when the argument is omitted or `undefined`. The helper then embeds the value as a JSON string literal in the child source (`walMaintenanceCutoff:${JSON.stringify(walMaintenanceCutoff)}`, line 509), which the child passes to `runPersistenceChild` (line 490). `fixtureRetentionCutoff` is `retentionCutoffAt(fixtureClock)` with `fixtureClock = '2026-12-06T00:00:00Z'` (lines 83–86), which gives `'2026-11-29T00:00:00.000Z'` (asserted at line 4609). `retentionCutoffAt` uses only `Date.parse(clock)` of its literal argument (line 85), so the value does not depend on the wall clock. No call site passes `null` or a computed non-literal value.
+
+Each test, with its title line, and its child launch paths:
+
+1. `W05B-R2 version-selects audit cursors across legacy WAL transition and interruption` (3959). The initial `launch(...)` at 3969 passes 10 arguments, so the default applies. Every replacement goes through `replace` (3970–3983), which passes the literal `'2026-12-04T14:20:00Z'` at 3982. Recovery children reuse the same controllers.
+2. `W05B-R1 accounts dedicated directory files before admitting normal WAL work` (4309). The single `launch(...)` at 4314–4328 passes `undefined` at 4325, so the default applies.
+3. `W05B checkpoints the real WAL writer and fails closed under a held reader` (4735). `launch(...)` at 4738–4751 passes `undefined` at 4749. The replacement `launch(...)` at 4804–4817 passes `undefined` at 4815. The default applies to both.
+4. `W05B runs compiled WAL FULL observations with durable attribution` (5012). `exerciseContinuousQualification(true)` (5013) calls `launch(...)` once, at 4900–4911, with 10 arguments, so the default applies.
+5. `W05B preserves committed known-loss and ambiguous outcomes under WAL FULL` (5292). `exerciseRecoveryQualification(true)` (5293) calls `launch(...)` once per cut, at 5023–5034, with 10 arguments, so the default applies. Recovery children are started through `inspectReplacement(host)` (5064; helper at 1416–1417, `host.startRecovery()`), which reuses the same controller.
+6. `W05B resumes the full checkpointed monitoring scope under WAL FULL` (5729). `exerciseCheckpointQualification(true)` (5730) calls `launch(...)` at 5500–5511 with 10 arguments, so the default applies. The fifth argument `cut` (5505) is the recovery barrier, not the cutoff. Restarts use `inspectReplacement(host)` (5523, 5565) on the same controller.
+7. `W05B preserves whole-host recovery and replacement settlement under WAL FULL` (6007). The original and recovery children run the custom `childSource`, which passes `walMaintenanceCutoff:${JSON.stringify(fixtureRetentionCutoff)}` at 5768. The generated host spawns only that source (5790, 5797–5799). The test-side replacement `launch(...)` at 5868–5879 passes 10 arguments, so the default applies.
+8. `W05B reconciles idle WAL writers across repeated interruptions` (6013). `idleActivation(undefined, true, true)` (6014) calls `launch(...)` once, at 119–130, with 10 arguments (`wal` last), so the default applies. Later restarts use `inspectReplacement(host)` (for example line 145) on the same controller. If the 30-second idle timer fires, it also calls `retentionCutoff()` and so receives the same literal.
+
+R4 regression: `W05B-R4 expires WAL fixtures only through explicit qualification retention clocks` (4602). One `launch(...)` per loop iteration, at 4637–4649, passes `cutoff` at 4648. The loop is `for (const cutoff of [undefined, afterBoundary])` (4635). `undefined` takes the default (`'2026-11-29T00:00:00.000Z'`). `afterBoundary` is `retentionCutoffAt('2026-12-11T14:05:00Z')` (4608), asserted equal to `'2026-12-04T14:05:00.000Z'` (4610).
+
+Finding: on static reading, every child launch path in the nine tests receives a fixed literal cutoff, and none reaches the `Date.now()` fallback at `child-entry.ts:103–105`. No exception was found.
+
+#### Time-source grep
+
+A grep of `tests/integration/persistence-durable-ack.test.ts` for `Date.now`, `new Date(`, `vi.useFakeTimers`, `setSystemTime` and `performance.now` found:
+
+- `Date.now`: no hits.
+- `vi.useFakeTimers` and `setSystemTime`: no hits. The host clock is not altered.
+- `new Date(`: two hits. Line 85 is `retentionCutoffAt`, which derives its value from `Date.parse` of a literal clock argument. Line 1158 is `new Date(Date.parse('2026-12-04T14:03:00Z') + i)` in `W03D settled outcomes match the disposable reference for gap condition and duplicate effects`. That test launches a non-WAL child (`launch(directory, 'normal', true)` at 1136, so `walQualification` is false), and the value is derived from a literal. Neither hit can affect retention.
+- `performance.now`: many hits, for example 174–178, 430–547 (inside the generated child source), 644–646 (the `Fixture deadline`), 4067/4105, 4929/4937, 5806–5809 (the generated host's `TIMEOUT`) and 5524–5590. Every hit is an elapsed-time measurement or a deadline. None feeds a timestamp, a fixture row or `walMaintenanceCutoff`, so none can affect retention.
+
+#### R4 regression as controlled before and after evidence
+
+Fixture rows (lines 4604–4607): `expired` `receivedAt '2026-12-04T14:04:59.999Z'`, `boundary` `'2026-12-04T14:05:00Z'`, `newer` `'2026-12-04T14:05:00.001Z'` and `later` `'2026-12-04T14:06:00Z'`. The test settles `expired`, `boundary` and `newer` to sequence 3 (4652–4653) and then `later` to sequence 4 (4654–4655).
+
+- Before the original seven-day boundary. Clock `2026-12-06T00:00:00Z`, cutoff `'2026-11-29T00:00:00.000Z'` (default via `undefined`, 4635/4648, asserted at 4609). Assertions at 4667–4675: `version: 8` (stamp 8), all four `receivedAt` values kept, `catalog: 4`, `maintenance: []` (no maintenance row), `activeGaps: 1`, `openSessions: 1`, `integrity: 'ok'`. The fixture clock prunes nothing.
+- After the boundary. Cutoff `retentionCutoffAt('2026-12-11T14:05:00Z')` = `'2026-12-04T14:05:00.000Z'` (4608, 4610). Assertions at 4678–4686: `version: 9` (stamp 9), `received` equal to `[boundary, newer, later]` (the row 1 ms before the cutoff is pruned, and the exact-boundary and newer rows are kept), `catalog: 3`, `maintenance: [{ cutoff: '2026-12-04T14:05:00.!' }]` (one maintenance row), `activeGaps: 1`, `openSessions: 1`, `integrity: 'ok'`. The stored cutoff `'2026-12-04T14:05:00.!'` is the chronological key that `chronologicalRetentionCutoff` produces for `2026-12-04T14:05:00.000Z` (`src/infrastructure/monitor-retention.ts:33–36`). Line 4687 asserts the audit cursor format `/^\[[0-8],\[/`. Line 4688 asserts that `latest` equals the fixed-clock result. Settlement maintenance runs at `child-entry.ts:252–259`, before the `SETTLED` frame is sent (`child-entry.ts:262`). The test observes `later` only after `waitSettled(host, 3n)` (4653), so the settlement of `later` (4654–4655) is a subsequent settlement after the maintenance write. Line 4657 asserts `intent: null` and `journal: 0` after stop.
+- These two runs differ only in the injected cutoff, so this regression is the controlled before/after demonstration of date independence. It also exercises the runtime precondition of the `wal_maintenance.slot` collision: after a settlement whose cutoff is past a row's seven-day boundary, a maintenance row exists in slot 1 and the stamp is 9. That is exactly the state in which the W05B-R2 fixture's plain `INSERT INTO wal_maintenance VALUES(1,…)` (4058–4060) would collide.
+- Limit: this regression is `actual(...)` (attested-only, line 113) and was not executed in this step. The evidence above is the test's assertions, not an observed run.
+
+#### Other runPersistenceChild launchers (closes the step-1 item at line 663)
+
+The question was whether any test in these files can run a child in WAL mode, and so reach WAL maintenance, without a fixed `walMaintenanceCutoff`. None of the four files mentions `walQualification`, `walMaintenanceCutoff`, `wal-settlement` or `wal-recovery`. Grep over `tests/` finds `walQualification` only in `persistence-durable-ack.test.ts` and, as the unrelated `walQualificationProfiles` import, in `wal-runtime.test.ts`.
+
+- `tests/integration/persistence-child-lifecycle.test.ts`: the `synchronousWork` source (388–397) calls `runPersistenceChild` at 391 with only a `beforeOpen` hook. It runs under `harness(...)`, whose controller options are `{ directory, addon, executable }` (62–67) with no qualification flags. The other controllers (232, 242, 539, 550) also pass none. No child runs in WAL mode.
+- `tests/integration/persistence-evidence-differential.test.ts`: `launch(...)` (155–167) calls `runPersistenceChild` at 163 with `durableBootstrap` and `durableCondition` only. The controller sets only `settlementQualification: true` (172–178), so the child mode is `settlement`, not WAL (`child-controller.ts:585–593`).
+- `tests/integration/persistence-intent-fence.test.ts`: `launch(...)` (167–189) calls `runPersistenceChild` at 189. The controller sets only `durableQualification: true` (247–248). No WAL mode.
+- `tests/integration/persistence-observations.test.ts`: `processFixture` (521–586) calls `runPersistenceChild` at 545 with `accept` and `execute` only. The controller options are `{ executable, directory, addon }` (535–536). The other controllers (305, 715) also pass no qualification flags. No WAL mode.
+
+Conclusion: in these four files no test can reach `retentionCutoff()` or WAL maintenance, so none can become wall-clock dependent through the `child-entry.ts:103–105` fallback. No affected test titles exist. In `persistence-durable-ack.test.ts`, the compiled-entry launcher at 3127–3133 (`W04C whole-host termination leaves volatile-only input counts unavailable`) supplies no synthetic options, but it is not a WAL launcher (no `walQualification`, 3128–3129).
+
+#### Targeted attested-runtime attempt
+
+- Glob found `C:\Users\blake\AppData\Local\Temp\td-wal-qualification-79a6b51a-bd92-428f-8bea-b2cbd0b0ba65\node-v24.16.0-win-x64\node.exe`, and a signed-gate-built `wal_owner.node` in the same directory. The tests also require `TD_QUALIFICATION_OWNER_ADDON`, which `qualify.ps1` sets (lines 42–46 and 62, read but not run).
+- Attempted, from the repository root:
+  - `C:/Users/blake/AppData/Local/Temp/td-wal-qualification-79a6b51a-bd92-428f-8bea-b2cbd0b0ba65/node-v24.16.0-win-x64/node.exe --version`
+  - `C:/Users/blake/AppData/Local/Temp/td-wal-qualification-79a6b51a-bd92-428f-8bea-b2cbd0b0ba65/node-v24.16.0-win-x64/node.exe node_modules/vitest/vitest.mjs run tests/integration/persistence-durable-ack.test.ts -t "W05B-R4 expires WAL fixtures only through explicit qualification retention clocks"`
+  - two earlier forms that ran all nine titles through one anchored regex alternation
+- Result: every attempt was refused by the session permission layer before execution (`This command requires approval`). No process started, so there is no exit code and there are no pass, fail or skip counts. Following the task rules, nothing was copied, no PowerShell was used, no environment or pin was changed and no other route was tried.
+- Runtime proof for the eight tests and the R4 regression is therefore deferred to the orchestrator's signed gate.
+- Not run in this step: the watermark-two control script, the journal-mode regression and the full attested gate (`native/wal-owner/qualify.ps1`). They remain for the signed gate or the owner. The claims in `control-pinned.log` and in the R4 subsection above (the paragraph about full attested runs, pinned fallbacks and the watermark-two control, line 585) remain unverified by this step.
+
+### Step 3 commands and hashes
+
+All commands were read-only except the edit to this file:
+
+- Grep (the ripgrep tool) and Read over `tests/integration/persistence-durable-ack.test.ts`, the four other launcher test files, `src/infrastructure/persistence/child-entry.ts`, `child-controller.ts`, `guarded-transaction.ts`, `src/infrastructure/monitor-retention.ts` and `native/wal-owner/qualify.ps1` (read only).
+- Glob for `**/node.exe` and `*.node` in the qualification directory: one match each.
+- The attested-Node commands listed above: refused by the session before execution.
+- `git status --short` before the edit: empty output (clean). `git log -1 --format=%H`: `7e1c69625ec71fc4af2d491f50a22d98a04c5868`.
+- `sha256sum` over the key files: exit 0.
+- `npm run check` after this edit: see below.
+
+SHA-256 values. Each is identical to the step-2 table:
+
+| File                                                    | SHA-256                                                            | Matches step 2? |
+| ------------------------------------------------------- | ------------------------------------------------------------------ | --------------- |
+| `src/infrastructure/persistence/child-entry.ts`         | `9cbbef844932dba971de7737d3f38f5d2916d1b29e46cb1ba5842c98a4f6f10b` | yes             |
+| `src/infrastructure/persistence/guarded-transaction.ts` | `15f141480c400fe543d6734f9ebe27221e8d2f45e890ffe0276b3ee9cdcf0b1c` | yes             |
+| `src/infrastructure/persistence/wal-maintenance.ts`     | `1bfe5d6ceb8fd6d37270a055da656d336eb63e392faab5c397017c7c51b7dbc8` | yes             |
+| `src/infrastructure/monitor-retention.ts`               | `11beb3021be62844e411bb01ec26132a12255954998c33c77a34faef29e97b50` | yes             |
+| `native/wal-owner/qualification-scenarios.ts`           | `326bb8bd4f4e418d6e2f1ee3fdff33ff8b21c1754485f123a6412cdea9cc1e1f` | yes             |
+| `tests/integration/persistence-durable-ack.test.ts`     | `f9ee216ff9e76bf3964c667bd11b0589ec726325819046f8e8b72c90d6d0d9d6` | yes             |
+
+`npm run check` on installed Node v24.14.0 after this edit exited 0. Prettier reported `All matched files use Prettier code style!`. ESLint, `tsc --noEmit`, Vitest and `tsc -p tsconfig.build.json` all completed. Vitest reported `Test Files 22 passed | 2 skipped (24)` and `Tests 267 passed | 100 skipped (367)`, the same as steps 1 and 2. The eight affected tests and the R4 regression are among the skips because they are attested-only. An earlier `npm run check` run during this step failed only at `format:check` on this file because a wide table was misaligned. That table was rewritten as a list before the passing run.
+
+This file cannot contain its own final SHA-256. The value after the step-3 edit is reported in the step-3 handoff.
