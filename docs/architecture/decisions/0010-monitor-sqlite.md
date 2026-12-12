@@ -496,6 +496,10 @@ At exact-schema sizes of 16 MiB, 128 MiB, 1 GiB, 4 GiB and 16 GiB, with no check
 
 No case exceeded its bound. The real-writer known-loss case was not at the 240-effect maximum. Its trees are covered by the 864-effect batch, which contains 500 gap and loss effects.
 
+### Storage track pause (2026-12-12)
+
+The owner paused this storage track on 2026-12-12 as part of a roadmap reorder. W05B-R5 Phase 1 is complete and its proposal awaits architect review. R5 Phase 2, W06, W07, operational WAL adoption, the operational runtime switch and the operational storage budget move to the Operational Hardening milestone and need fresh owner authorization. The accepted W01–W05 results and the Phase 1 evidence remain valid and unchanged. Operational storage stays as accepted: DELETE journal, 128 MiB and seven-day retention.
+
 ### Qualification and implementation gates
 
 Retain earlier acceptance thresholds as proposed engineering gates until independently reviewed and approved. Use synthetic normalized SPY streams, measured quote-heavy and mixed trade ratios, fixed seeds, snapshots at increasing sizes, and separate protective and healthy envelopes. Run sustained 100/120/150 observations/sec, including at least 30 minutes at 120/sec with four overlapping inspectors. Inject a 5,000-observation bounded burst, a separate over-bound burst, slow storage, pinned checkpoints, near-capacity storage and actual process restart. Record offered/admitted/persisted rates, duplicates, queue high-water and oldest age, host event-loop histograms, encoded IPC and process RSS, each reserve/fence/write/commit/evidence/ack stage, checkpoint lag and bytes, recovery duration, known/unrecorded loss, and independent latest, gap, eligibility and condition assertions.

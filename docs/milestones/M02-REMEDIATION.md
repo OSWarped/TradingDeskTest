@@ -613,3 +613,9 @@ Under the proposed bound, every measured transaction stayed within its type's bo
 With the proposed limits, `singleSymbol` admits an empty database and refuses batches above about 9.4 GiB main. `protectiveStop` cannot be admitted within its 192 MiB aggregate under any contract-derived per-operation bound. That needs an architect decision among a larger envelope (an owner change), a different bound basis, or the existing disposable pressure profiles. The real-writer known-loss case did not reach the 240-effect maximum. That gap is covered structurally by the exact-schema batch, and the record states it as such.
 
 Disposition: `W05B_R5_PROPOSAL_AWAITING_ARCHITECT_REVIEW`. Phase 2 is not authorized even after acceptance, pending owner re-authorization under the Operational Hardening milestone. W06 is paused. M02-05 and M02-06 remain open, M02 remains unapproved, and the December 4 incident remains unattributed.
+
+#### Roadmap reorder and storage track pause
+
+On 2026-12-12 the owner reordered the [roadmap](../ROADMAP.md). After M02, the order is M04 risk management, M05 backtesting, M06 paper trading, M07 measurement and then M03 AI agent orchestration. The owner also paused the ADR 0010 storage track after W05B-R5 Phase 1. R5 Phase 2, W06, W07, operational WAL adoption and the operational storage budget move to a new Operational Hardening milestone, which needs separate owner authorization. DI-01 and DI-02 also move there.
+
+M02 approval scope is still an owner decision. One option is approval on the current operational storage, with M02-05, M02-06 and the December 4 incident recorded as accepted limitations gated to Operational Hardening. The other is closure first. The actual IEX stream verification remains `NOT_RUN_AWAITING_OWNER`, and M02 remains unapproved.
