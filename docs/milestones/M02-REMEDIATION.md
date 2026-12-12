@@ -734,7 +734,7 @@ Limits of the reconstruction:
 - The runtime is inferred from execution status, not read from the v34 source.
 - A v34 `attested` entry whose test also passed on installed Node would look like `both`. All 99 inferred `attested` entries were in fact skipped on installed Node.
 - A v34 entry that the reports never executed would not be visible.
-- The comparison shows that v35 minus the R4 entry matches the v34 reports as executed. It does not prove byte identity with the v34 file whose hash was `d3aa5fb4…b5bb`.
+- This report-based comparison alone shows only that v35 minus the R4 entry matches the v34 reports as executed. Byte identity was established separately. The R4 implementation and the targeted reverification each removed the R4 entry and version change from v35, and the result hashed to `d3aa5fb4…b5bb`, identical to the v34 file in R4's start inventory.
 
 ### Step 2: wal_maintenance.slot root cause
 
