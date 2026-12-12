@@ -593,3 +593,9 @@ A separate session reverified R4 on 2026-12-12 and reported `R4_REVERIFIED_NO_FI
 A static audit supports the correction. The child's only wall-clock read is the cutoff fallback in `child-entry.ts`, which is reachable only from WAL settlement and the WAL idle timer. The controller selects WAL modes only for combined settlement qualification. Every WAL launcher in the durable-acknowledgement suite now supplies a fixed or explicit cutoff. The child-lifecycle, evidence-differential, intent-fence and observation suites start no WAL children. No test fixture derives timestamps from the wall clock.
 
 The reviewing session also produced earlier investigation notes during the R4 run, so it did not rely on them. Those notes are superseded by the R4 evidence and this reverification. W05 acceptance remains an owner or architect decision.
+
+#### W05 acceptance
+
+The owner accepted W05 on 2026-12-12 within its disposable Windows qualification scope, following independent verification of W05C-01 and W05C-02 and the R4 targeted reverification. The acceptance covers WAL/FULL persistence, shared profile compatibility and durable-state validation, the audit cursor transition, bounded retention and historical audit, dedicated-directory accounting, admission and recovery reserves, held-reader checkpoint pressure, verified snapshot restoration, staged migration and deterministic qualification time. The two non-blocking observations remain recorded and unchanged.
+
+W06 is not authorized. Operational WAL adoption, the operational runtime change to the pinned Node 24.16.0 and SQLite 3.53.0 build, and the storage budget and retention decision remain pending owner decisions. M02-05 and M02-06 remain open, M02 remains unapproved and the actual IEX stream verification remains `NOT_RUN_AWAITING_OWNER`. DI-01 and DI-02 remain separate. The December 4 incident remains unattributed.
