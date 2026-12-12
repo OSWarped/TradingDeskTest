@@ -442,6 +442,60 @@ Platform-neutral contract: nonblocking cooperative exclusive lease on stable loc
 
 Every WAL qualification child receives an explicit retention cutoff. The default fixture clock follows every fixture timestamp, so it expires nothing. Cases that exercise pruning supply a later cutoff. The child's wall-clock fallback remains the production behavior and is not used by qualification fixtures.
 
+### W05B-R5 qualified per-transaction write bound (PROPOSED)
+
+**Status: PROPOSED, awaiting architect review. Nothing here is implemented or accepted.** Phase 2 is not authorized even after acceptance. Under the 2026-12-12 roadmap reorder the owner must separately re-authorize it under the Operational Hardening milestone.
+
+**Problem.** The accepted admission charges one WAL frame for every page up to the logical cap in each transaction, times five for a batch, plus the whole remaining logical growth. AC-03 anticipated that this bound is too large for the approved envelopes. From an empty database, `singleSymbol` (16 GiB / 20 GiB) projects 32.10 GiB and `protectiveStop` (128 / 192 MiB) projects 0.253 GiB, so neither is admissible. The writer also cannot select either profile.
+
+**Multiplicity (verified, AC-03 precondition).** On the signed Node 24.16.0 / SQLite 3.53.0 runtime with the writer's pragmas (`synchronous=FULL`, `wal_autocheckpoint=0`, `cache_spill=OFF`, `temp_store=MEMORY`, default `cache_size=-2000`), a probe read the checksum-validated WAL around every BEGIN/COMMIT. It covered 1,111 committed real-writer transactions in the W05B suite and 45 exact-schema transactions at sizes up to 16 GiB. Every transaction wrote zero frames before COMMIT and exactly one frame per distinct page, and no commit went unattributed. The bound below therefore counts distinct pages.
+
+**Per-operation cost.** One row operation on a B-tree of depth `D` dirties at most `c(D, v) = 7D + 3 + 2v` pages. This covers ≤ 5 pages per level from `balance_nonroot` (≤ 3 siblings in, ≤ 5 out), the rewritten root plus the `balance_deeper` child, one freelist trunk per structural allocation (≤ 2D + 1), and two pages per overflow page `v` written or freed. Moved cells keep their overflow chains, and auto-vacuum is off.
+
+**Depth.** Every non-root interior page has at least two children. A tree within a profile of `P` pages (`max_page_count`) therefore has `D ≤ 1 + ⌊log₂ P⌋`: 23 for `singleSymbol` and 16 for `protectiveStop`. No transaction can dirty more than `P` distinct pages, so each transaction bound is clipped at `P`. Measured depth with contract-maximum keys (512 B catalog `row_key`, 128 B ids and identities) was 10 at 16 GiB and 7 at 128 MiB.
+
+**Contracts per guarded effect.** A target row costs ≤ 5 operations (an observation INSERT touches five trees; every other table and operation touches ≤ 4). The catalog upsert costs ≤ 3, the journal append 1 (≤ 864 rows, `D ≤ 11`), and the permit insert and consume 2 at `D = 1` with ≤ 32 KiB images (8 overflow pages). Row overflow is ≤ 8 KiB. Single-slot rows cost `c(2)`. Durable intent rewrites cover ≤ 1 MiB of plan and loss evidence plus 52 KiB of outcomes, and durable input is 64 × 8 KiB.
+
+| Transaction (writer site)                | Contract maximum                                             | `singleSymbol` bound (frames) | `protectiveStop` bound |
+| ---------------------------------------- | ------------------------------------------------------------ | ----------------------------: | ---------------------: |
+| Reservation (`executeDurable` boundary)  | intent ≤ 1 MiB, 64 input chunks, generation                  |                         5,167 |                  5,167 |
+| Fence (intent → `EXECUTING`)             | intent record rewrite                                        |                           808 |                    808 |
+| Effects / rebaseline chunk (`#transact`) | 864 effects, context, intent `EFFECTS`, epoch, receipt       |                     1,257,149 |          32,768 (clip) |
+| Settlement / committed recovery          | last, generation, clear receipt/journal/context/input/intent |                         2,365 |                  2,365 |
+| Maintenance (prune, audit, stamp 8 → 9)  | 60 guarded deletes, journal clear, cursor row                |                        89,034 |          32,768 (clip) |
+| Known-loss settlement                    | 240 streamed effects plus retirement                         |                       351,377 |          32,768 (clip) |
+| Rebaseline checkpoint / completion       | ≤ 1 KiB body / journal clear                                 |                    35 / 1,763 |             35 / 1,763 |
+
+**Proposed admission.** The whole-page-cap term and `×5` are replaced, for selected profiles only, by the derived sequence of transactions the next admitted unit may commit before the next checkpoint opportunity: `occupied + ΣB·(4096+24) + min(cap − main, ΣB·4096) + 2 MiB ≤ limit`. `occupied` keeps the current main, WAL, SHM, journal, lease and auxiliary bytes. The `min` term is potential main-file extension from checkpointing the new frames. The batch phase sums reservation, fence, effects, settlement and maintenance (1,354,523 frames, 5,322 MiB of WAL for `singleSymbol`) against the admission limit. The transaction phase uses the next transaction's bound against the aggregate limit. With no profile selected, the formula, values and `max_page_count` stay byte-identical.
+
+**Proposed fail-closed rules.** An unknown transaction type, unverified runtime, missing sample, arithmetic overflow or unavailable bound refuses with `STORAGE_PRESSURE`. After each commit the writer counts the frames it appended by reading the salt-matched, checksum-chained WAL frame headers from its pre-transaction frame index to the commit frame. Any count above the transaction's bound is a containment failure: the writer disarms, stops admission and reports. A WAL restart after a checkpoint resets the index at the new salt.
+
+**Proposed profile limits (architect proposes, owner confirms).**
+
+- `singleSymbol`: main 16 GiB (`max_page_count` 4,194,304), aggregate 20 GiB, metadata reserve 256 MiB, admission 19.75 GiB (aggregate − reserve), warning at a projected 16 GiB (80% of aggregate). Under the proposed bound an empty database is admitted. The warning starts near 5.6 GiB main, and batches are refused above about 9.4 GiB main (9,609 MiB). This conservative bound uses about 59% of the logical profile.
+- `protectiveStop`: **no limit values make it admissible** within its 192 MiB aggregate. Under a contract-derived per-operation bound, every large transaction reaches the 32,768-page clip. One cap-sized transaction needs 128.75 MiB of WAL plus up to 128 MiB of main extension. The architect must choose one of three options. (a) Enlarge the envelope: an empty database needs about 420 MiB plus reserve. This changes the profile selected in the W06 authorization, so it is an owner decision. (b) Accept a different bound basis, such as measured depth or amortized splits. AC-03 currently says fixture maxima cannot establish a hard bound. (c) Run protective-stop cases on the already accepted disposable pressure profiles.
+
+**Proposed Phase 2 file set.** `src/config/wal-qualification-profile.ts`, `src/infrastructure/persistence/wal-storage.ts`, `guarded-transaction.ts`, `child-entry.ts`, `child-controller.ts`, and one new `src/infrastructure/persistence/wal-frame-bound.ts`. Tests go in the durable-acknowledgement suite, plus manifest v36. Snapshot and restore paths refuse the new profiles unless the architect extends the R3 matrix.
+
+**Evidence summary.** Each bound is compared with the measured maximum. The real writer ran at P = 4,096, so the bounds below are clipped there; measured maxima are in frames:
+
+- reservation: 161 of 4,096
+- fence: 23 of 808
+- effects: 343 of 4,096
+- settlement: 11 of 2,365
+- maintenance including the stamp transition: 17 of 4,096
+- known loss: 24 of 4,096
+- committed recovery: 21 of 2,365
+- rebaseline chunk: 28 of 4,096
+
+At exact-schema sizes of 16 MiB, 128 MiB, 1 GiB, 4 GiB and 16 GiB, with no checkpoint, a pinned reader, partial checkpoint and truncate, the measured maxima against the `singleSymbol` bounds were:
+
+- 864-effect batch (100 × 5,000 B payloads): 4,687 of 1,257,149 (268×);
+- 12-row prune window: 60 of 89,034;
+- 1 MiB reservation: 396 of 5,167.
+
+No case exceeded its bound. The real-writer known-loss case was not at the 240-effect maximum. Its trees are covered by the 864-effect batch, which contains 500 gap and loss effects.
+
 ### Qualification and implementation gates
 
 Retain earlier acceptance thresholds as proposed engineering gates until independently reviewed and approved. Use synthetic normalized SPY streams, measured quote-heavy and mixed trade ratios, fixed seeds, snapshots at increasing sizes, and separate protective and healthy envelopes. Run sustained 100/120/150 observations/sec, including at least 30 minutes at 120/sec with four overlapping inspectors. Inject a 5,000-observation bounded burst, a separate over-bound burst, slow storage, pinned checkpoints, near-capacity storage and actual process restart. Record offered/admitted/persisted rates, duplicates, queue high-water and oldest age, host event-loop histograms, encoded IPC and process RSS, each reserve/fence/write/commit/evidence/ack stage, checkpoint lag and bytes, recovery duration, known/unrecorded loss, and independent latest, gap, eligibility and condition assertions.
