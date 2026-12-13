@@ -1,6 +1,6 @@
 # ADR 0016: Risk decision persistence
 
-- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) closed M04R-01 to M04R-05 after independent verification. M04-R2 (2026-12-12) closed M04R1R-01 to M04R1R-03 after independent verification. Open findings M04R2R-01 and M04R2R-02: `\??\` real-path forms are not refused (not reachable in production), and this ADR overstates the `\??\` coverage.
+- Status: Accepted with an owner-accepted known limitation (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) closed M04R-01 to M04R-05 after independent verification. M04-R2 (2026-12-12) closed M04R1R-01 to M04R1R-03 after independent verification. The owner accepted M04R2R-01 as a known limitation on 2026-12-13 (`\??\` real-path results are not refused; not reachable in production), and the `\??\` wording below was corrected (M04R2R-02).
 - Date: 2026-12-12
 
 ## Decision
@@ -11,12 +11,12 @@ Persist risk decisions in a separate SQLite database (M04 owner selection (k)). 
 - **Location.** The required key `RISK_DECISION_DB_PATH` names a `.db` file on a local drive path. Tests use temporary directories only.
   - **Refused forms (M04-R1, M04R-01):** device and namespace prefixes (`\\?\`, `\\.\`, `\??\`, in any separator spelling); UNC and network paths; any path segment ending in a dot or a space; any `:` other than the drive colon (NTFS alternate data streams); and segments named after reserved DOS devices (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any case and extension). `.` and `..` navigation segments are allowed and are resolved before comparison.
   - **Roots.** Both the lexical path and the real path of the nearest existing ancestor (resolving junctions and symlinks) are compared case-insensitively, with separators normalized and trailing dots and spaces stripped per segment as Win32 does. Neither may lie in `C:\TradingDesk\Data` or `D:\TradingDesk\Data`.
-  - **Resolved path (M04-R2, M04R1R-02).** The real path is re-checked after resolution. If a mapped drive, junction or symlink resolves to a UNC, network, device or namespace form, or to any other refused form, the path is refused.
-  - **Market database.** The path must differ from `MARKET_DB_PATH` after the same normalization. If `MARKET_DB_PATH`, or its resolved real path, uses a device, namespace or UNC form, equality cannot be judged and the check refuses. The monitor's own handling of `MARKET_DB_PATH` is unchanged.
+  - **Resolved path (M04-R2, M04R1R-02).** The real path is re-checked after resolution. If a mapped drive, junction or symlink resolves to a UNC or network path, or to a `\\?\` or `\\.\` device or namespace form, the path is refused. **Known limitation (M04R2R-01, owner-accepted 2026-12-13):** a real-path result in the `\??\` form is not refused, because `path.resolve` rewrites it to a drive-relative path before the check. `realpathSync.native` does not return `\??\` forms, so this is not reachable in production. A `\??\` prefix in the configured value itself is still refused.
+  - **Market database.** The path must differ from `MARKET_DB_PATH` after the same normalization. If `MARKET_DB_PATH`, or its resolved real path, uses a `\\?\` or `\\.\` device or namespace form or a UNC form, equality cannot be judged and the check refuses. A resolved `\??\` form is not refused (M04R2R-01). The monitor's own handling of `MARKET_DB_PATH` is unchanged.
   - **Not refused in `MARKET_DB_PATH` (M04-R2 selection K2):** alternate-data-stream and reserved device-name forms. The M04-R1 review judged this not a defect, because a named stream does not alias the main data stream.
   - **What is tested:**
     - every refused form above, on the raw value;
-    - the resolved-path re-check, using an injected real-path double for UNC, `\\?\UNC\`, `\\?\GLOBALROOT\`, `\\.\` and `\??\` results, for both paths;
+    - the resolved-path re-check, using an injected real-path double: for the decision path, `\\localhost\C$\…`, `\\?\UNC\`, `\\?\GLOBALROOT\`, `\\.\`, `//server/share` and `\??\C:\x` results (the last is refused by the stray-colon rule, not the namespace check); for the market path, `\\localhost\C$\…`, `\\?\UNC\`, `\\?\GLOBALROOT\` and `\\.\` results;
     - junction resolution for the market comparison, using a real directory junction in a temp tree;
     - the roots check through a real junction, with the double reporting the junction target as an operational root (selection J1), so no test touches a real root.
 
