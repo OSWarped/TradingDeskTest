@@ -63,9 +63,9 @@ M04 places no orders. It adds no write endpoint, creates no `ExecutionRequest`, 
 
 The limits are supplied through the required `RISK_*` environment keys listed in the README. The implementation has no defaults for them.
 
-## Interpretations needing an owner decision
+## Owner-confirmed interpretations
 
-Each item below was implemented in the more restrictive direction. Each needs owner confirmation or a change.
+Each item below was implemented in the more restrictive direction. The owner confirmed all seven as implemented on 2026-12-12, together with the `risk:control` npm script added to `package.json` for the owner command. Item 7 still needs confirmation in a real trading session. If Alpaca does not roll `last_equity`, the halt stays active, which fails closed. This confirmation is not M04 acceptance. M04 acceptance follows independent review.
 
 1. **Re-arm resets the peak.** Arming and re-arming both clear the recorded peak, so the next fresh equity becomes the new peak. Without this reset, re-arming after a 15% drawdown would latch again on the next evaluation. The authorization defines the first arm only.
 2. **Open-order staleness.** Open orders use the account window (60 s). The authorization gives windows for market data, account and positions, and clock, but none for open orders.
@@ -101,5 +101,3 @@ All tests use synthetic data, injected time and temporary directories. None uses
 - **Live account snapshots are not integrated.** No consumer assembles real snapshots yet, and `main.ts` does not start the service.
 - **Real-session behavior is unverified** for the market-hours, staleness and `last_equity` rules.
 - **Only one fractional-share setting is exercised.** Fractional shares are fixed off by owner selection (e). The alternative setting is not selectable and is not tested.
-  EOF
-  cd ..; cd ../..; pwd
