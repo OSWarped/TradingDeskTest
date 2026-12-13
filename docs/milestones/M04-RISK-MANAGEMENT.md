@@ -137,4 +137,6 @@ The owner authorized M04-R1 on 2026-12-12 with these selections: all three obser
 - A record stamped in the past by a backward clock jump expires according to its own timestamp. R1 covers forward jumps only.
 - Changing the store port required edits to existing store tests: the schema version expectation, the `decide` helper's new trusted-instant argument, and the pruning test, which now advances time with corroborated decisions. No assertion about risk outcomes changed.
 
-These fixes await the owner's verification. Closing the findings, and any merge (which also requires M02 approval), belong to the owner.
+**Owner decision (2026-12-12):** the owner accepted all four interpretations. A backward clock jump is recorded as a known limitation: a decision stamped in the past can be pruned early. Such a decision fails the clock check, so it is always a refusal. An independent review of `b8c2d3e` was started the same day.
+
+These fixes await independent verification. Closing the findings, and any merge (which also requires M02 approval), belong to the owner.
