@@ -42,23 +42,28 @@ function decide(
   edit: (s: ReturnType<typeof snapshot>, state: RiskState) => void = () => undefined,
   overrides: Record<string, unknown> = {},
   decidedAt = T,
+  trusted = true,
 ): DecisionRecord {
-  return store.decide(ns(decidedAt) - 60n * second, (state) => {
-    const s = snapshot();
-    s.evaluatedAt = decidedAt;
-    s.account.asOf = decidedAt;
-    s.positions.asOf = decidedAt;
-    s.openOrders.asOf = decidedAt;
-    s.marketData.observedAt = decidedAt;
-    s.clock.observedAt = decidedAt;
-    s.riskState = { ...state, recentApprovals: [...state.recentApprovals] };
-    edit(s, state);
-    return {
-      decisionId: id,
-      decidedAt,
-      evaluation: evaluateRisk(policy, proposal({ createdAt: decidedAt, ...overrides }), s),
-    };
-  });
+  return store.decide(
+    ns(decidedAt) - 60n * second,
+    (state) => {
+      const s = snapshot();
+      s.evaluatedAt = decidedAt;
+      s.account.asOf = decidedAt;
+      s.positions.asOf = decidedAt;
+      s.openOrders.asOf = decidedAt;
+      s.marketData.observedAt = decidedAt;
+      s.clock.observedAt = decidedAt;
+      s.riskState = { ...state, recentApprovals: [...state.recentApprovals] };
+      edit(s, state);
+      return {
+        decisionId: id,
+        decidedAt,
+        evaluation: evaluateRisk(policy, proposal({ createdAt: decidedAt, ...overrides }), s),
+      };
+    },
+    trusted ? ns(decidedAt) : null,
+  );
 }
 
 describe('risk decision store', () => {
@@ -68,7 +73,7 @@ describe('risk decision store', () => {
     try {
       expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'delete' });
       expect(db.prepare("SELECT value FROM meta WHERE key = 'schema'").get()).toEqual({
-        value: 'm04-risk-decisions-v1',
+        value: 'm04-risk-decisions-v2',
       });
     } finally {
       db.close();
@@ -295,12 +300,20 @@ describe('risk decision store', () => {
     try {
       decide(store, 'old', () => undefined, {}, '2025-12-14T15:00:00Z');
       decide(store, 'kept', () => undefined, {}, '2025-12-14T15:00:00.000000001Z');
-      expect(store.prune(ns('2026-12-14T15:00:00Z'))).toBe(0);
-      expect(store.prune(ns('2026-12-14T15:00:00.000000001Z'))).toBe(1);
+      // M04-R1: the horizon is measured from the trusted (corroborated) instant.
+      decide(store, 'tick-1', () => undefined, {}, '2026-12-14T15:00:00Z');
+      expect(store.prune()).toBe(0);
+      decide(store, 'tick-2', () => undefined, {}, '2026-12-14T15:00:00.000000001Z');
+      expect(store.prune()).toBe(1);
       expect(store.readDecision('old')).toBeNull();
       expect(store.readDecision('kept')).not.toBeNull();
-      // The horizon never moves backwards.
-      expect(store.prune(ns('2020-01-01T00:00:00Z'))).toBe(0);
+      // The trusted instant never moves backwards: an earlier corroborated instant
+      // leaves the horizon unchanged, and only the record stamped before it expires.
+      decide(store, 'tick-3', () => undefined, {}, '2020-01-01T00:00:00Z');
+      expect(store.prune()).toBe(1);
+      expect(store.readDecision('tick-3')).toBeNull();
+      expect(store.readDecision('kept')).not.toBeNull();
+      expect(store.prune()).toBe(0);
     } finally {
       store.close();
     }
@@ -311,9 +324,13 @@ describe('risk decision store', () => {
     const store = openRiskDecisionStore(options());
     try {
       expect(() =>
-        store.decide(0n, () => {
-          throw new Error('injected');
-        }),
+        store.decide(
+          0n,
+          () => {
+            throw new Error('injected');
+          },
+          null,
+        ),
       ).toThrow(RiskStoreError);
       decide(store, 'dup');
       expect(() => decide(store, 'dup', () => undefined, {}, at(61n * second))).toThrow(

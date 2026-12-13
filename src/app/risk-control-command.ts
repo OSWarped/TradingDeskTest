@@ -27,25 +27,20 @@ export function runRiskControl(
       retentionDays: c.retentionDays,
     }),
 ): number {
-  const [command, ...rest] = args;
-  const option = (name: string) => {
-    const index = rest.indexOf(name);
-    return index >= 0 ? rest[index + 1] : undefined;
-  };
-  if (command !== 'status' && command !== 'arm') {
+  const parsed = parseArguments(args);
+  if (parsed === 'usage') {
     io.write('Usage: risk:control status | arm --actor <owner> --reason <text> --confirm');
     return 2;
   }
-  const actor = option('--actor');
-  const reason = option('--reason');
-  if (command === 'arm' && (!rest.includes('--confirm') || !actor || !reason)) {
+  if (parsed === 'arm-usage') {
     io.write('Arming requires --actor, --reason and --confirm');
     return 2;
   }
-  const control = open(config);
+  let control: RiskOwnerControl | undefined;
   try {
-    if (command === 'arm' && actor && reason) {
-      const { action } = control.arm({ actor, reason, at: io.now() });
+    control = open(config);
+    if (parsed.command === 'arm') {
+      const { action } = control.arm({ actor: parsed.actor, reason: parsed.reason, at: io.now() });
       io.write(JSON.stringify({ action, ...control.status() }));
     } else {
       io.write(JSON.stringify(control.status()));
@@ -59,6 +54,44 @@ export function runRiskControl(
     io.write(JSON.stringify({ error: 'Risk control failed', category }));
     return 1;
   } finally {
-    control.close();
+    control?.close();
   }
+}
+
+type ParsedArguments =
+  | { readonly command: 'status' }
+  | { readonly command: 'arm'; readonly actor: string; readonly reason: string }
+  | 'usage'
+  | 'arm-usage';
+
+/**
+ * Strict argument parsing (M04-R1, finding M04R-04). A value may not be a flag
+ * token, may not be missing, and no flag may repeat. Unknown flags and stray
+ * arguments are refused. `--confirm` takes no value.
+ */
+function parseArguments(args: readonly string[]): ParsedArguments {
+  const [command, ...rest] = args;
+  if (command === 'status') return rest.length === 0 ? { command } : 'usage';
+  if (command !== 'arm') return 'usage';
+  const values = new Map<string, string>();
+  let confirmed = false;
+  for (let index = 0; index < rest.length; index++) {
+    const token = rest[index];
+    if (token === '--confirm') {
+      if (confirmed) return 'arm-usage';
+      confirmed = true;
+    } else if (token === '--actor' || token === '--reason') {
+      const value = rest[index + 1];
+      if (values.has(token) || value === undefined || value.startsWith('--') || value === '')
+        return 'arm-usage';
+      values.set(token, value);
+      index++;
+    } else {
+      return 'arm-usage';
+    }
+  }
+  const actor = values.get('--actor');
+  const reason = values.get('--reason');
+  if (!confirmed || actor === undefined || reason === undefined) return 'arm-usage';
+  return { command, actor, reason };
 }

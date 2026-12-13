@@ -114,11 +114,20 @@ export interface RiskDecisionStore {
   /**
    * In one durable transaction: read state (with every approval decided strictly
    * after `approvalsAfterNs`), let `decide` build the record, append it and apply
-   * its state effects. Throws if the record cannot be made durable.
+   * its state effects. When `trustedNowNs` is not null (the evaluation instant was
+   * corroborated by the independent market clock), the store's trusted instant
+   * advances to it, never backward. Throws if the record cannot be made durable.
    */
-  decide(approvalsAfterNs: bigint, decide: (state: RiskState) => DecisionRecord): DecisionRecord;
-  /** Delete at most one bounded batch of decisions older than the retention horizon. */
-  prune(nowNs: bigint): number;
+  decide(
+    approvalsAfterNs: bigint,
+    decide: (state: RiskState) => DecisionRecord,
+    trustedNowNs: bigint | null,
+  ): DecisionRecord;
+  /**
+   * Delete at most one bounded batch of decisions older than the retention
+   * horizon, measured from the stored trusted instant, never from the wall clock.
+   */
+  prune(): number;
   readDecision(decisionId: string): StoredDecision | null;
   close(): void;
 }

@@ -32,6 +32,31 @@ export interface RiskManagementOptions {
 
 const inputKeys = ['account', 'positions', 'openOrders', 'marketData', 'clock'] as const;
 
+/**
+ * The evaluation instant is trusted for retention (M04-R1 selection R1) only when
+ * the independent market clock input corroborates it: the clock observation is
+ * no older than the clock staleness window and no further ahead than the future
+ * tolerance. A wall-clock jump makes the clock look stale or future-dated, so it
+ * never moves the retention horizon.
+ */
+function corroboratedInstant(policy: ValidatedPolicy, at: bigint, clock: unknown): bigint | null {
+  try {
+    if (typeof clock !== 'object' || clock === null) return null;
+    const observed = parseInstant((clock as Record<string, unknown>).observedAt);
+    if (observed === null) return null;
+    const maxAge = secondsToNanos(BigInt(policy.policy.clockMaxAgeSeconds));
+    const tolerance = secondsToNanos(BigInt(policy.policy.futureToleranceSeconds));
+    return at - observed <= maxAge && observed - at <= tolerance ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+const isContention = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'category' in error
+    ? error.category === 'contention'
+    : false;
+
 function pickInputs(inputs: unknown): Record<string, unknown> {
   const picked: Record<string, unknown> = {};
   if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) return picked;
@@ -62,6 +87,11 @@ export function createRiskManagement(options: RiskManagementOptions): RiskManage
   });
 
   const degrade = (stage: string, error: unknown) => {
+    // Lock contention is transient (selection L1): only this proposal is refused.
+    if (isContention(error)) {
+      logger.warn({ stage, category: 'contention' }, 'Risk decision store busy; proposal refused');
+      return;
+    }
     if (!degraded)
       logger.error(
         {
@@ -93,22 +123,27 @@ export function createRiskManagement(options: RiskManagementOptions): RiskManage
         picked = {};
       }
       try {
-        store.prune(at);
+        store.prune();
       } catch (error) {
         degrade('prune', error);
         return unrecorded(decidedAt, decisionId, undefined, 'DECISION_NOT_RECORDED');
       }
       const windowStart = at - secondsToNanos(BigInt(policy.policy.rateWindowSeconds));
-      store.decide(windowStart, (riskState) => {
-        const snapshot: Partial<RiskSnapshot> & Record<string, unknown> = {
-          ...picked,
-          evaluatedAt: decidedAt,
-          executionMode: options.executionMode,
-          riskState,
-        };
-        evaluation = evaluateRisk(policy, proposal, snapshot);
-        return { decisionId, decidedAt, evaluation };
-      });
+      const trustedNow = corroboratedInstant(policy, at, picked.clock);
+      store.decide(
+        windowStart,
+        (riskState) => {
+          const snapshot: Partial<RiskSnapshot> & Record<string, unknown> = {
+            ...picked,
+            evaluatedAt: decidedAt,
+            executionMode: options.executionMode,
+            riskState,
+          };
+          evaluation = evaluateRisk(policy, proposal, snapshot);
+          return { decisionId, decidedAt, evaluation };
+        },
+        trustedNow,
+      );
     } catch (error) {
       degrade('record', error);
       return unrecorded(decidedAt, decisionId, evaluation, 'DECISION_NOT_RECORDED');

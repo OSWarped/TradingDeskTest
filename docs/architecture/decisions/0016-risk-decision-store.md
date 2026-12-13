@@ -1,6 +1,6 @@
 # ADR 0016: Risk decision persistence
 
-- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval; M04R-01 and M04R-02 open)
+- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) addresses M04R-01 to M04R-05; the fixes await owner verification.
 - Date: 2026-12-12
 
 ## Decision
@@ -8,9 +8,19 @@
 Persist risk decisions in a separate SQLite database (M04 owner selection (k)). It is opened by `src/infrastructure/risk/sqlite-decision-store.ts` with `node:sqlite`.
 
 - **Durability:** journal mode `DELETE`, `synchronous=FULL`, `trusted_schema=OFF`. There is no WAL. The store is unrelated to the monitor database and to the paused ADR 0010 storage track. It refuses a path with `-wal` or `-shm` sidecars and any path that is not a regular file.
-- **Location.** The required key `RISK_DECISION_DB_PATH` names a `.db` file. Its real path (after resolving junctions) must lie outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data` and must differ from `MARKET_DB_PATH`. Tests use temporary directories only. Open finding M04R-01: the check does not yet refuse `\\?\` or `\\.\` device prefixes or path segments ending in a dot or space, which can still resolve inside those roots.
-- **Budget.** `RISK_DECISION_DB_MAX_MIB` (64) is enforced with `max_page_count`. When the budget would be exceeded the insert fails, the service returns `REJECTED`/`DECISION_NOT_RECORDED`, and the service becomes degraded.
-- **Retention.** Decisions older than `RISK_DECISION_RETENTION_DAYS` (365) are deleted in batches of at most 500 before each evaluation. A write transaction happens only when something has expired. The recorded horizon only moves forward. Open finding M04R-02: a forward wall-clock jump therefore deletes records that are still inside the retention window.
+- **Location.** The required key `RISK_DECISION_DB_PATH` names a `.db` file on a local drive path. Tests use temporary directories only.
+  - **Refused forms (M04-R1, M04R-01):** device and namespace prefixes (`\\?\`, `\\.\`, `\??\`, in any separator spelling); UNC and network paths; any path segment ending in a dot or a space; any `:` other than the drive colon (NTFS alternate data streams); and segments named after reserved DOS devices (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, any case and extension). `.` and `..` navigation segments are allowed and are resolved before comparison.
+  - **Roots.** Both the lexical path and the real path of the nearest existing ancestor (resolving junctions and symlinks) are compared case-insensitively, with separators normalized and trailing dots and spaces stripped per segment as Win32 does. Neither may lie in `C:\TradingDesk\Data` or `D:\TradingDesk\Data`.
+  - **Market database.** The path must differ from `MARKET_DB_PATH` after the same normalization. If `MARKET_DB_PATH` uses a device, namespace or UNC prefix, equality cannot be judged and the check refuses. The monitor's own handling of `MARKET_DB_PATH` is unchanged.
+  - These guarantees cover only the forms above, each of which has a test. 8.3 short names are not refused.
+- **Budget.** `RISK_DECISION_DB_MAX_MIB` (64) is enforced with `max_page_count`. When the budget would be exceeded the insert fails, the service returns `REJECTED`/`DECISION_NOT_RECORDED`, and the service becomes degraded. On open, the effective `max_page_count` is read back. If the database is already larger than the configured budget, SQLite would silently raise the limit, so opening is refused with category `budget` (M04-R1, M04R-03). Records are never truncated to fit.
+- **Retention (M04-R1 selection R1, M04R-02).** Decisions older than `RISK_DECISION_RETENTION_DAYS` (365) are deleted in batches of at most 500 before each evaluation. A write transaction happens only when something has expired.
+  - Age is measured from a stored **trusted instant** (`meta.trusted_now_ns`), never from the raw wall clock. A decision advances it, never backward and in the same transaction as the record, only when the independent market clock input corroborates the evaluation instant: the clock observation is no older than `RISK_CLOCK_MAX_AGE_SECONDS` and no further ahead than `RISK_FUTURE_TOLERANCE_SECONDS`.
+  - A forward wall-clock jump makes the clock input look stale or future-dated. That decision is still recorded with its raw timestamp, but it does not move the horizon, so it deletes nothing. A record stamped in the future is kept until the trusted horizon passes it.
+  - Until the first corroborated decision nothing is pruned. While no corroborated decision occurs, storage grows toward the budget, which fails closed.
+  - Limits: a simultaneous jump of the host clock and of the provider clock input cannot be detected. A record stamped in the past by a backward jump expires according to its own timestamp.
+  - The horizon recorded for the retention trigger (`prune_before_ns`) still only moves forward.
+- **Schema.** Version `m04-risk-decisions-v2` (adds `trusted_now_ns`). A database with any other version, including v1, is refused with category `schema` and left unmodified (M04-R1 selection M1). The owner archives or deletes a v1 file manually.
 - **Append-only, enforced by triggers:**
   - decisions cannot be updated, and can be deleted only below the recorded horizon;
   - owner actions cannot be updated or deleted;
@@ -25,8 +35,10 @@ Persist risk decisions in a separate SQLite database (M04 owner selection (k)). 
     `verifyStoredDecision` checks the record hash and the snapshot digest.
 - **Owner control.** The ports are split:
   - The evaluation port (`openRiskDecisionStore`) cannot arm the component or clear the latch.
-  - The owner port (`openRiskOwnerControl`) is composed only into the owner-invoked `npm run risk:control` command. That command requires `--actor`, `--reason` and `--confirm`. Arming or re-arming records an owner action and resets the peak.
+  - The owner port (`openRiskOwnerControl`) is composed only into the owner-invoked `npm run risk:control` command. That command requires `--actor`, `--reason` and `--confirm`. Parsing is strict (M04-R1, M04R-04): a value may not be missing, empty or a `--` token, flags may not repeat, and unknown flags or stray arguments are usage errors (exit code 2) that open nothing. Arming or re-arming records an owner action and resets the peak.
 
 ## Consequences
 
-Account values are stored only in decision records and never logged. Logs carry the decision id, proposal id, outcome, reason codes and coarse failure categories. A write failure makes the service degraded, and it refuses all proposals until restart. The database is single-writer: it uses `BEGIN IMMEDIATE` with no busy timeout, so contention fails closed.
+Account values are stored only in decision records and never logged. Logs carry the decision id, proposal id, outcome, reason codes and coarse failure categories. A write failure makes the service degraded, and it refuses all proposals until restart.
+
+Lock contention (M04-R1 selection L1, M04R-05) still fails closed, but it is transient. The service port uses no busy timeout. `SQLITE_BUSY` or `SQLITE_LOCKED` during pruning or recording rolls back and refuses only the current proposal (`REJECTED`/`DECISION_NOT_RECORDED`, logged as a warning with category `contention`). It does not degrade the service. Every other store failure remains sticky. The owner port waits up to 2000 ms for the lock, then `risk:control` fails with exit code 1 and category `contention`.

@@ -56,8 +56,41 @@ function canonicalPath(path: string): string {
   }
 }
 
+/**
+ * Win32 path forms that bypass the location rule (M04-R1, finding M04R-01):
+ * device and namespace prefixes (`\\?\`, `\\.\`, `\??\`, in any separator
+ * spelling), UNC and network paths, segments ending in a dot or a space (Win32
+ * strips them, so `Data.` opens `Data`), NTFS alternate data streams (P1) and
+ * reserved DOS device names (P2). `.` and `..` navigation segments are
+ * permitted: they are resolved before the location comparison.
+ */
+const reservedDeviceName = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
+
+function unsafePathForm(path: string): boolean {
+  if (/^[\\/]{2}/.test(path) || /^[\\/]\?\?[\\/]/.test(path)) return true;
+  const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? '';
+  const rest = path.slice(drive.length);
+  if (rest.includes(':')) return true;
+  return rest
+    .split(/[\\/]/)
+    .some(
+      (segment) =>
+        segment !== '.' &&
+        segment !== '..' &&
+        (/[. ]$/.test(segment) || reservedDeviceName.test(segment)),
+    );
+}
+
+/** Win32 normalization for comparison only: trailing dots and spaces are stripped per segment. */
+function win32Stripped(path: string): string {
+  // Applied to resolved paths, which contain no `.` or `..` segments.
+  return path.replace(/[. ]+(?=[\\/]|$)/g, '');
+}
+
 function comparable(path: string): string {
-  const normalized = path.replace(/[\\/]+/g, '\\').replace(/\\$/, '');
+  const normalized = win32Stripped(path)
+    .replace(/[\\/]+/g, '\\')
+    .replace(/\\$/, '');
   return process.platform === 'win32' || /^[A-Za-z]:/.test(normalized)
     ? normalized.toLowerCase()
     : normalized;
@@ -79,6 +112,13 @@ export function validateDecisionDbPath(path: unknown, marketDbPath: string): str
     path.includes('\0')
   )
     throw new ConfigurationError('RISK_DECISION_DB_PATH must be a .db file path');
+  if (unsafePathForm(path) || unsafePathForm(resolve(path)))
+    throw new ConfigurationError(
+      'RISK_DECISION_DB_PATH must be a local drive path without device, network, stream or trailing-dot forms',
+    );
+  // A market path in one of these forms cannot be compared safely: fail closed.
+  if (/^[\\/]{2}/.test(marketDbPath) || /^[\\/]\?\?[\\/]/.test(marketDbPath))
+    throw new ConfigurationError('RISK_DECISION_DB_PATH must differ from MARKET_DB_PATH');
   const target = canonicalPath(path);
   if (parse(target).base.length <= 3)
     throw new ConfigurationError('RISK_DECISION_DB_PATH must be a .db file path');
@@ -86,7 +126,7 @@ export function validateDecisionDbPath(path: unknown, marketDbPath: string): str
     throw new ConfigurationError(
       'RISK_DECISION_DB_PATH must be outside the operational data roots',
     );
-  if (comparable(target) === comparable(canonicalPath(marketDbPath)))
+  if (comparable(target) === comparable(canonicalPath(win32Stripped(resolve(marketDbPath)))))
     throw new ConfigurationError('RISK_DECISION_DB_PATH must differ from MARKET_DB_PATH');
   return target;
 }

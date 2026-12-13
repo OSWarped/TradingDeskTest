@@ -21,8 +21,10 @@ import type {
  * permitted by trigger only below the recorded retention horizon.
  */
 
-export const decisionSchemaVersion = 'm04-risk-decisions-v1';
+export const decisionSchemaVersion = 'm04-risk-decisions-v2';
 const pruneBatch = 500;
+/** Busy timeout of the owner-control port (M04-R1 selection L1). The service port never waits. */
+export const ownerBusyTimeoutMs = 2000;
 const maxApprovalsRead = 10_000;
 
 export class RiskStoreError extends Error {
@@ -36,6 +38,8 @@ export interface DecisionStoreOptions {
   readonly path: string;
   readonly maxBytes: number;
   readonly retentionDays: number;
+  /** SQLite busy timeout in milliseconds. Defaults to 0 (contention fails at once). */
+  readonly busyTimeoutMs?: number;
 }
 
 const schema = `
@@ -171,7 +175,10 @@ class SqliteRiskDatabase {
         throw new RiskStoreError('path');
     mkdirSync(dirname(options.path), { recursive: true });
     this.retentionNs = BigInt(options.retentionDays) * 86_400n * nanosPerSecond;
-    this.db = new DatabaseSync(options.path, { enableForeignKeyConstraints: true, timeout: 0 });
+    this.db = new DatabaseSync(options.path, {
+      enableForeignKeyConstraints: true,
+      timeout: options.busyTimeoutMs ?? 0,
+    });
     try {
       this.db.exec(
         'PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF',
@@ -184,6 +191,14 @@ class SqliteRiskDatabase {
         .page_size;
       const maxPages = Math.floor(options.maxBytes / pageSize);
       this.db.exec(`PRAGMA max_page_count=${String(maxPages)}`);
+      // SQLite silently raises max_page_count to the current page count (M04R-03):
+      // refuse a database already larger than the configured budget.
+      const effectiveMax = (
+        this.db.prepare('PRAGMA max_page_count').get() as { max_page_count: number }
+      ).max_page_count;
+      const pageCount = (this.db.prepare('PRAGMA page_count').get() as { page_count: number })
+        .page_count;
+      if (effectiveMax !== maxPages || pageCount > maxPages) throw new RiskStoreError('budget');
       this.transaction(() => {
         this.db.exec(schema);
         const version = this.db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as
@@ -191,7 +206,7 @@ class SqliteRiskDatabase {
         if (version && version.value !== decisionSchemaVersion) throw new RiskStoreError('schema');
         this.db
           .prepare(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?), ('prune_before_ns', '0')",
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?), ('prune_before_ns', '0'), ('trusted_now_ns', '0')",
           )
           .run(decisionSchemaVersion);
         this.db
@@ -311,32 +326,50 @@ class SqliteRiskDatabase {
         .run(record.decidedAt, record.decisionId, record.decidedAt);
   }
 
-  public prune(nowNs: bigint): number {
-    const horizon = nowNs - this.retentionNs;
+  private metaInstant(key: 'prune_before_ns' | 'trusted_now_ns'): bigint {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as
+      { value: string } | undefined;
+    if (!row || !/^(0|[1-9]\d{0,20})$/.test(row.value)) throw new RiskStoreError('state');
+    return BigInt(row.value);
+  }
+
+  /**
+   * Advance the trusted instant (M04-R1 selection R1). It only moves forward and
+   * only with an evaluation instant corroborated by the independent market clock.
+   */
+  public advanceTrustedNow(trustedNowNs: bigint): void {
+    if (trustedNowNs > this.metaInstant('trusted_now_ns'))
+      this.db
+        .prepare("UPDATE meta SET value = ? WHERE key = 'trusted_now_ns'")
+        .run(trustedNowNs.toString());
+  }
+
+  /**
+   * Delete one bounded batch of decisions older than retention, measured from the
+   * trusted instant, never from the raw wall clock. A forward wall-clock jump
+   * therefore cannot move the horizon.
+   */
+  public prune(): number {
+    const trusted = this.metaInstant('trusted_now_ns');
+    if (trusted === 0n) return 0;
+    const horizon = trusted - this.retentionNs;
     // Skip the durable write entirely when nothing has expired.
     const expired = this.db
       .prepare('SELECT 1 AS found FROM decisions WHERE decided_at_ns < ? LIMIT 1')
       .get(horizon);
     if (!expired) return 0;
     return this.transaction(() => {
-      const current = BigInt(
-        (
-          this.db.prepare("SELECT value FROM meta WHERE key = 'prune_before_ns'").get() as {
-            value: string;
-          }
-        ).value,
-      );
-      if (horizon > current)
+      if (horizon > this.metaInstant('prune_before_ns'))
         this.db
           .prepare("UPDATE meta SET value = ? WHERE key = 'prune_before_ns'")
           .run(horizon.toString());
-      const effective = horizon > current ? horizon : current;
+      // A stored horizon later than the trusted horizon is never used.
       return Number(
         this.db
           .prepare(
             'DELETE FROM decisions WHERE decision_id IN (SELECT decision_id FROM decisions WHERE decided_at_ns < ? ORDER BY decided_at_ns LIMIT ?)',
           )
-          .run(effective, pruneBatch).changes,
+          .run(horizon, pruneBatch).changes,
       );
     });
   }
@@ -418,22 +451,24 @@ class SqliteRiskDatabase {
 
 /** Open the evaluation-side port. It cannot arm the component or clear the kill switch. */
 export function openRiskDecisionStore(options: DecisionStoreOptions): RiskDecisionStore {
-  const database = new SqliteRiskDatabase(options);
+  // The service never waits on a lock: contention fails closed at once (selection L1).
+  const database = new SqliteRiskDatabase({ ...options, busyTimeoutMs: 0 });
   return {
-    decide(approvalsAfterNs, decide) {
+    decide(approvalsAfterNs, decide, trustedNowNs) {
       try {
         return database.transaction(() => {
           const record = decide(database.readState(approvalsAfterNs));
           database.append(record);
+          if (trustedNowNs !== null) database.advanceTrustedNow(trustedNowNs);
           return record;
         });
       } catch (error) {
         throw error instanceof RiskStoreError ? error : new RiskStoreError(category(error));
       }
     },
-    prune(nowNs) {
+    prune() {
       try {
-        return database.prune(nowNs);
+        return database.prune();
       } catch (error) {
         throw error instanceof RiskStoreError ? error : new RiskStoreError(category(error));
       }
@@ -447,7 +482,10 @@ export function openRiskDecisionStore(options: DecisionStoreOptions): RiskDecisi
 
 /** Open the owner-only control port, used solely by the owner-invoked command. */
 export function openRiskOwnerControl(options: DecisionStoreOptions): RiskOwnerControl {
-  const database = new SqliteRiskDatabase(options);
+  const database = new SqliteRiskDatabase({
+    ...options,
+    busyTimeoutMs: options.busyTimeoutMs ?? ownerBusyTimeoutMs,
+  });
   return {
     arm: (input) => ({ action: database.arm(input) }),
     status: () => database.status(),

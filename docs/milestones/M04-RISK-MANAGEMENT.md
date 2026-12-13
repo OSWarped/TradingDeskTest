@@ -7,6 +7,7 @@
 - **Merge and acceptance:** M04 cannot be merged or accepted before M02 approval.
 - **Independent review:** `M04_ACCEPTANCE_RECOMMENDED_WITH_NON_BLOCKING_FINDINGS` at `2f25b09`. See [Independent review and owner acceptance](#independent-review-and-owner-acceptance).
 - **Owner acceptance:** recorded 2026-12-12 at the owner's direction. Under selection (a), the acceptance takes effect and merge is allowed only after M02 approval.
+- **M04-R1 remediation:** authorized by the owner 2026-12-12. All five review findings are `FIXED_AWAITING_VERIFICATION (M04-R1)`. See [M04-R1 remediation](#m04-r1-remediation).
 
 ## Scope delivered
 
@@ -116,3 +117,24 @@ On 2026-12-12 the owner accepted M04 with the findings below recorded as open. U
 | M04R-03 | Observation  | Lowering `RISK_DECISION_DB_MAX_MIB` on an existing database is silently capped at the current file size.                                                                                                                                                                                                                                                                              |
 | M04R-04 | Observation  | `risk:control` takes the next token after a flag as its value, so `--reason --confirm` sets the reason to `--confirm`.                                                                                                                                                                                                                                                                |
 | M04R-05 | Observation  | Lock contention between `risk:control` and the running service leaves the service degraded, refusing every proposal, until restart. This fails closed.                                                                                                                                                                                                                                |
+
+## M04-R1 remediation
+
+The owner authorized M04-R1 on 2026-12-12 with these selections: all three observations included, path refusals P1 and P2, retention approach R1, schema option M1, contention option L1 with a 2000 ms owner wait, and git scope G1. The baseline was `fab81a7` (482 passed / 100 skipped). No risk rule, limit, reason code, rounding policy, contract semantics or owner selection changed. The evaluator, money code and domain contracts are untouched.
+
+| ID      | Status                                 | Fix                                                                                                                                                                                                                                                                               |
+| ------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M04R-01 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | `risk-config.ts` refuses device and namespace prefixes, UNC paths, segments ending in a dot or space, alternate data streams (P1) and reserved device names (P2). The roots and `MARKET_DB_PATH` comparisons strip trailing dots and spaces as Win32 does. ADR 0016 is corrected. |
+| M04R-02 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Retention is measured from a trusted instant that advances only on evaluations corroborated by the market clock input (R1). The review's clock-jump scenario keeps the record. Schema `m04-risk-decisions-v2`; v1 files are refused unmodified (M1).                              |
+| M04R-03 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Opening reads back `max_page_count` and refuses (category `budget`) a database already larger than the configured budget.                                                                                                                                                         |
+| M04R-04 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | `risk:control` refuses missing, empty or `--` values, repeated flags, unknown flags and stray arguments, as usage errors that open nothing.                                                                                                                                       |
+| M04R-05 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Contention refuses only the current proposal and does not degrade the service (L1). Other store failures stay sticky. The owner command waits up to 2000 ms, then exits 1.                                                                                                        |
+
+**Interpretations recorded for the owner:**
+
+- `.` and `..` navigation segments are allowed in `RISK_DECISION_DB_PATH`: they are resolved before comparison. All other segments ending in a dot or a space are refused.
+- Corroboration is checked in the service from the clock input, using the existing clock staleness window and future tolerance. The evaluator is unchanged.
+- A record stamped in the past by a backward clock jump expires according to its own timestamp. R1 covers forward jumps only.
+- Changing the store port required edits to existing store tests: the schema version expectation, the `decide` helper's new trusted-instant argument, and the pruning test, which now advances time with corroborated decisions. No assertion about risk outcomes changed.
+
+These fixes await the owner's verification. Closing the findings, and any merge (which also requires M02 approval), belong to the owner.
