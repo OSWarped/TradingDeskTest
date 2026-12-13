@@ -114,7 +114,9 @@ export function runBacktestCommand(
     const datasetFile = deps.validatePath(dataset, '--dataset');
     const policyFile = deps.validatePath(policyPath, '--policy');
     const outDirectory = deps.validatePath(out, '--out');
-    const validated = validateDataset(deps.readJson(datasetFile, maxDatasetBytes));
+    const validated = validateDataset(deps.readJson(datasetFile, maxDatasetBytes), {
+      requireHash: true,
+    });
     const policy = validatePolicy(deps.readJson(policyFile, maxPolicyBytes));
     const strategy = createStrategy(strategyId, overrides);
     const result = runBacktest({

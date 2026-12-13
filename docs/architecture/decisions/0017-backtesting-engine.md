@@ -1,6 +1,6 @@
 # ADR 0017: Daily-bar backtesting engine
 
-- Status: Proposed (M05 implemented 2026-12-13; awaiting independent review and owner acceptance)
+- Status: Proposed (M05-R1 implemented 2026-12-13; awaiting independent reverification and owner acceptance)
 - Date: 2026-12-13
 
 ## Context
@@ -11,8 +11,8 @@ Milestone 05 needs reproducible strategy experiments on historical bars. They mu
 
 ### Datasets
 
-- A dataset is one immutable JSON document (`m05-dataset-v1`). It holds daily bars for a sorted list of symbols, the requested range, the holdout start, the provider, the feed and the adjustment mode.
-- Its identity is the SHA-256 of its canonical content. `fetchedAt` is informational and is not hashed. A loaded document whose stored `contentHash` differs from its content is refused (`integrity`).
+- A dataset is one immutable JSON document (`m05-dataset-v1`). It holds daily bars for a sorted list of symbols, the requested range, the holdout start, the provider, the feed and the adjustment mode. Alpaca IEX history is limited (roughly 2016 onward), so a dataset may begin later than requested; reports flag symbols starting more than ten calendar days late.
+- Its identity is the SHA-256 of its canonical content. `fetchedAt` is informational and is not hashed. A runnable document must contain a matching `contentHash`; a missing or mismatched hash is refused (`integrity`).
 - Validation is all or nothing (`src/core/backtest/dataset.ts`):
   - canonical decimal prices with at most 12 places;
   - a consistent OHLC range;
@@ -48,13 +48,13 @@ The engine is `src/core/backtest/engine.ts`. For calendar day _d_:
 4. **Mark** at _d_'s close. Gaps carry the previous close.
 5. **Signal.** The strategy sees bars up to _d_. A new target is issued when the weights change or `rebalance` is set. It is converted to whole shares at _d_'s close: `floor(equity × weight / buy limit)`.
 
-A target is settled when the holdings equal it (`COMPLETE`). It is also settled when nothing can be ordered (`CONSTRAINED`, for example no cash), when every proposal of a decision is rejected (`REJECTED`), when a new target replaces it (`SUPERSEDED`), or after 20 decision days (`EXPIRED`). A symbol without a price on _d−1_ is skipped for that day and keeps the target open.
+A target is settled when the holdings equal it (`COMPLETE`). A fully rejected decision keeps the target open and is retried until the existing 20-decision-day limit, then becomes `EXPIRED`. A target can also settle `CONSTRAINED` when nothing can be ordered or `SUPERSEDED` when replaced. A symbol without a price on _d−1_ is skipped for that day and keeps the target open. Same-day sell fees and worst-case slippage are reserved before buy sizing; a sell is skipped and recorded when its worst-case net effect would make cash negative.
 
 ### Simulated risk inputs
 
 The evaluator checks data ages, clock state and losses. The engine builds every snapshot from simulated, self-consistent instants:
 
-- **Instants.** `evaluatedAt`, the account, position, open-order and market-data instants, and the clock `observedAt` all equal the decision instant. The age rules therefore pass by construction. They protect live feeds and have no meaning for a daily-bar replay.
+- **Instants.** `evaluatedAt`, the account, position, open-order and market-data instants, and the clock `observedAt` all equal the decision instant. The data-age, account-age, clock-age and market-closed rules therefore always pass; a backtest cannot produce `STALE_*` or `MARKET_CLOSED`. They protect live feeds and have no meaning for a daily-bar replay.
 - **Clock.** `isOpen` is true. `nextClose` is the session start + 16:00, and `nextOpen` is the next session's decision instant.
 - **Account.** `equity` is the mark at _d−1_'s close and `lastEquity` the mark at _d−2_'s close. The daily-loss halt therefore means "the last session lost at least `dailyLossPct`". `cash` is the simulated cash. `buyingPower` equals cash and is never read.
 - **Risk state.** The armed flag is true, the run being owner-started. Peak equity, the kill-switch latch and recent approvals are held in memory and updated from each evaluation's effects, as the M04 store applies them: the peak only rises and the latch is never cleared. A latched kill switch therefore stops all buying for the rest of the run, because a backtest has no owner to re-arm it.
@@ -81,7 +81,7 @@ The M04 decision store is never opened, and no M04 code was changed.
 
 ### Holdout and reproducibility
 
-- **Holdout.** The holdout start is part of the dataset's hashed content, so a run cannot move it.
+- **Holdout.** The holdout start is part of the dataset's required hashed content. Editing it without recomputing the hash is refused; recomputing creates a different attributable dataset recorded in the manifest.
   - Development runs must end before it.
   - Holdout runs need `--holdout`, must start on or after it, and are labelled in the result and the report.
 - **Run manifest:** engine version, code version (git commit, with `-dirty` when the tree has changes), dataset hash and adjustment, strategy id, version, parameters and their hash, policy version and configuration hash, period, starting cash, benchmark, fill model and limit band. The run id is the first 16 hex digits of the manifest hash.

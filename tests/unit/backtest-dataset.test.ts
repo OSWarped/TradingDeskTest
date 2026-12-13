@@ -66,6 +66,14 @@ describe('dataset validation (M05 §3.1)', () => {
     );
   });
 
+  it('requires a content hash when loading a runnable dataset', () => {
+    expect(() => validateDataset(base(), { requireHash: true })).toThrow(
+      expect.objectContaining({ category: 'integrity' }) as Error,
+    );
+    const parsed = JSON.parse(serializeDataset(base())) as unknown;
+    expect(validateDataset(parsed, { requireHash: true }).contentHash).toBe(contentHashOf(base()));
+  });
+
   it.each([
     ['format', (v: Mutable) => (v.format = 'm05-dataset-v0' as never)],
     ['format', (v: Mutable) => (v.extra = true)],

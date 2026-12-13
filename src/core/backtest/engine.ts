@@ -26,7 +26,7 @@ import { BarView, validateTargets, type Strategy } from './strategy.js';
  * approvals) is kept in memory for the run.
  */
 
-export const engineVersion = 'm05-engine-v1';
+export const engineVersion = 'm05-engine-v2';
 
 const tenThousand = Decimal.parse('10000');
 const hundred = Decimal.parse('100');
@@ -96,6 +96,8 @@ export interface TargetRecord {
   readonly id: string;
   readonly issuedOn: string;
   readonly weights: Readonly<Record<string, string>>;
+  readonly effectiveWeights: Readonly<Record<string, string>>;
+  readonly capped: boolean;
   readonly shares: Readonly<Record<string, string>>;
   readonly settledOn: string | null;
   readonly outcome: TargetOutcome;
@@ -106,6 +108,7 @@ export interface EngineResult {
   readonly trades: readonly TradeRecord[];
   readonly rejections: readonly RejectionRecord[];
   readonly expired: readonly OrderRecord[];
+  readonly skippedCosts: readonly OrderRecord[];
   readonly targets: readonly TargetRecord[];
   readonly decisions: { readonly approved: string; readonly rejected: string };
   readonly riskState: {
@@ -208,17 +211,18 @@ export function fitWeights(
   const budget = hundred
     .subtract(Decimal.parse(policy.cashReservePct))
     .divide(hundred, 12, 'FLOOR');
-  const capped = new Map<string, Decimal>();
   let total = zero;
-  for (const [symbol, weight] of weights) {
-    const value = minDecimal(weight, cap);
-    capped.set(symbol, value);
-    total = total.add(value);
+  let largest = zero;
+  for (const weight of weights.values()) {
+    total = total.add(weight);
+    largest = maxDecimal(largest, weight);
   }
-  if (total.compare(budget) <= 0) return capped;
+  if (total.isZero()) return new Map(weights);
+  let factor = Decimal.parse('1');
+  if (largest.compare(cap) > 0) factor = minDecimal(factor, cap.divide(largest, 12, 'FLOOR'));
+  if (total.compare(budget) > 0) factor = minDecimal(factor, budget.divide(total, 12, 'FLOOR'));
   const fitted = new Map<string, Decimal>();
-  for (const [symbol, weight] of capped)
-    fitted.set(symbol, weight.multiply(budget).divide(total, 12, 'FLOOR'));
+  for (const [symbol, weight] of weights) fitted.set(symbol, weight.multiply(factor));
   return fitted;
 }
 
@@ -255,6 +259,7 @@ export function runEngine(options: EngineOptions): EngineResult {
   const trades: TradeRecord[] = [];
   const rejections: RejectionRecord[] = [];
   const expired: OrderRecord[] = [];
+  const skippedCosts: OrderRecord[] = [];
   const targets: TargetRecord[] = [];
   let approvedCount = 0n;
   let rejectedCount = 0n;
@@ -393,6 +398,7 @@ export function runEngine(options: EngineOptions): EngineResult {
     const buys: { symbol: string; wanted: Decimal; limit: Decimal }[] = [];
     let outstanding = false;
     let unpriced = false;
+    let skippedCost = false;
     for (const symbol of symbols) {
       const wanted = target.shares.get(symbol) ?? zero;
       const diff = wanted.subtract(heldQuantity(symbol));
@@ -474,7 +480,22 @@ export function runEngine(options: EngineOptions): EngineResult {
       placed.push(order);
     };
 
-    for (const order of sells) submit(order);
+    for (const order of sells) {
+      const exact = order.limitPrice.multiply(order.quantity);
+      const proceeds = cents(exact, 'FLOOR');
+      const costs = exact.multiply(slippageBps).divide(tenThousand, 2, 'CEILING').add(fee);
+      if (cash.add(proceeds).subtract(costs).isNegative()) {
+        skippedCost = true;
+        skippedCosts.push({
+          date,
+          targetId: target.record.id,
+          symbol: order.symbol,
+          side: order.side,
+          quantity: order.quantity.toString(),
+          limitPrice: order.limitPrice.toString(),
+        });
+      } else submit(order);
+    }
 
     const equity = previousEquity;
     const reserve = equity.multiply(reservePct).divide(hundred, 2, 'CEILING');
@@ -487,7 +508,16 @@ export function runEngine(options: EngineOptions): EngineResult {
             total.add(worstCaseBuyCost(order.limitPrice, order.quantity, slippageBps, fee)),
           zero,
         );
-      const available = cents(cash, 'FLOOR').subtract(reservations).subtract(reserve);
+      const sellCosts = placed
+        .filter((order) => order.side === 'SELL')
+        .reduce((total, order) => {
+          const exact = order.limitPrice.multiply(order.quantity);
+          return total.add(exact.multiply(slippageBps).divide(tenThousand, 2, 'CEILING')).add(fee);
+        }, zero);
+      const available = cents(cash, 'FLOOR')
+        .subtract(reservations)
+        .subtract(sellCosts)
+        .subtract(reserve);
       let quantity = minDecimal(
         wanted,
         integer(affordableQuantity(available, limit, slippageBps, fee)),
@@ -507,12 +537,12 @@ export function runEngine(options: EngineOptions): EngineResult {
     }
 
     if (proposals === 0) {
-      if (!unpriced) settle(target, date, 'CONSTRAINED');
-      else if (target.days >= maxTargetDays) settle(target, date, 'EXPIRED');
+      if (target.days >= maxTargetDays) settle(target, date, 'EXPIRED');
+      else if (!unpriced && !skippedCost) settle(target, date, 'CONSTRAINED');
       return;
     }
     if (approvedHere === 0) {
-      settle(target, date, 'REJECTED');
+      if (target.days >= maxTargetDays) settle(target, date, 'EXPIRED');
       return;
     }
 
@@ -604,6 +634,11 @@ export function runEngine(options: EngineOptions): EngineResult {
     if (key === lastIssuedKey && !decided.rebalance) continue;
     lastIssuedKey = key;
     const fitted = fitToPolicy ? fitWeights(weights, rules) : weights;
+    const requestedWeights = Object.fromEntries([...weights].map(([s, w]) => [s, w.toString()]));
+    const effectiveWeights = Object.fromEntries([...fitted].map(([s, w]) => [s, w.toString()]));
+    const capped = [...weights].some(
+      ([symbol, weight]) => (fitted.get(symbol) ?? zero).compare(weight) !== 0,
+    );
     const shares = new Map<string, Decimal>();
     for (const [symbol, weight] of fitted) {
       const close = lastClose(symbol, index);
@@ -617,7 +652,9 @@ export function runEngine(options: EngineOptions): EngineResult {
     const record = {
       id: `${label}-T${String(targetSequence)}`,
       issuedOn: date,
-      weights: Object.fromEntries([...weights].map(([s, w]) => [s, w.toString()])),
+      weights: requestedWeights,
+      effectiveWeights,
+      capped,
       shares: Object.fromEntries([...shares].map(([s, q]) => [s, q.toString()])),
       settledOn: null,
       outcome: 'OPEN' as TargetOutcome,
@@ -631,6 +668,7 @@ export function runEngine(options: EngineOptions): EngineResult {
     trades,
     rejections,
     expired,
+    skippedCosts,
     targets: targets.map((target) => ({ ...target })),
     decisions: { approved: approvedCount.toString(), rejected: rejectedCount.toString() },
     riskState: {

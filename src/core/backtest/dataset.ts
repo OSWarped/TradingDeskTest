@@ -151,7 +151,10 @@ export function serializeDataset(content: DatasetContent, fetchedAt?: string): s
  * Validate an untrusted dataset document. Throws `DatasetError`; never returns
  * a partially valid dataset.
  */
-export function validateDataset(input: unknown): ValidatedDataset {
+export function validateDataset(
+  input: unknown,
+  options: { readonly requireHash?: boolean } = {},
+): ValidatedDataset {
   const source = record(input, 'format');
   const allowed = new Set([
     'format',
@@ -237,8 +240,22 @@ export function validateDataset(input: unknown): ValidatedDataset {
     bars,
   };
   const contentHash = contentHashOf(content);
+  if (options.requireHash === true && source.contentHash === undefined)
+    throw new DatasetError('integrity');
   if (source.contentHash !== undefined && source.contentHash !== contentHash)
     throw new DatasetError('integrity');
+
+  const immutableSymbols = Object.freeze([...symbolList]);
+  const immutableBars: Record<string, readonly StoredBar[]> = {};
+  for (const symbol of immutableSymbols)
+    immutableBars[symbol] = Object.freeze(
+      (bars[symbol] ?? []).map((bar) => Object.freeze({ ...bar })),
+    );
+  const immutableContent: DatasetContent = Object.freeze({
+    ...content,
+    symbols: immutableSymbols,
+    bars: Object.freeze(immutableBars),
+  });
 
   const calendar = [...sessionByDate.keys()].sort();
   const position = new Map(calendar.map((date, index) => [date, index]));
@@ -249,18 +266,18 @@ export function validateDataset(input: unknown): ValidatedDataset {
       const date = bar.t.slice(0, 10);
       aligned[position.get(date) ?? -1] = Object.freeze({
         date,
-        open: Decimal.parse(bar.o),
-        high: Decimal.parse(bar.h),
-        low: Decimal.parse(bar.l),
-        close: Decimal.parse(bar.c),
-        volume: Decimal.parse(bar.v),
+        open: Object.freeze(Decimal.parse(bar.o)) as Decimal,
+        high: Object.freeze(Decimal.parse(bar.h)) as Decimal,
+        low: Object.freeze(Decimal.parse(bar.l)) as Decimal,
+        close: Object.freeze(Decimal.parse(bar.c)) as Decimal,
+        volume: Object.freeze(Decimal.parse(bar.v)) as Decimal,
       });
     }
     series.set(symbol, Object.freeze(aligned));
   }
   const holdoutIndex = calendar.findIndex((date) => date >= holdoutStart);
   return Object.freeze({
-    content,
+    content: immutableContent,
     contentHash,
     calendar: Object.freeze(calendar),
     sessionStart: Object.freeze(calendar.map((date) => sessionByDate.get(date) ?? '')),

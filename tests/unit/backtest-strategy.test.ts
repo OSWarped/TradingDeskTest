@@ -46,6 +46,16 @@ describe('bar view (no look-ahead)', () => {
     });
     expect(new BarView(gapped, 2).closes('SPY', 5).map(String)).toEqual(['1', '3']);
   });
+
+  it('does not expose mutable shared symbols or decimal values', () => {
+    const view = new BarView(data, 2);
+    expect(() => (view.symbols as string[]).push('ZZZ')).toThrow();
+    expect(() => {
+      (view.bar('SPY')?.close as unknown as { units: bigint }).units = 1n;
+    }).toThrow();
+    expect(view.bar('SPY')?.close.toString()).toBe('12');
+    expect(data.content.symbols).toEqual(['AGG', 'SPY']);
+  });
 });
 
 describe('target validation', () => {

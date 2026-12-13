@@ -58,7 +58,7 @@ describe('reproducible runs (M05 §3.7)', () => {
   it('records the manifest the owner needs to reproduce the run', () => {
     const result = runBacktest(input());
     expect(result.manifest).toMatchObject({
-      engineVersion: 'm05-engine-v1',
+      engineVersion: 'm05-engine-v2',
       codeVersion: 'test',
       dataset: { contentHash: data.contentHash, adjustment: 'all', holdoutStart: '2020-04-27' },
       strategy: { id: 'S-TREND', version: '1', parameters: { symbol: 'SPY', smaDays: '10' } },
@@ -95,7 +95,7 @@ describe('reproducible runs (M05 §3.7)', () => {
   it('fails the self-check when the policy refuses the benchmark symbol', () => {
     const result = runBacktest(input({ policy: policy({ allowedSymbols: ['AGG', 'QQQ'] }) }));
     expect(result.selfCheck.outcome).toBe('FAIL');
-    expect(result.selfCheck.gatedRejections).toBe('1');
+    expect(result.selfCheck.gatedRejections).toBe('20');
   });
 });
 
@@ -158,5 +158,9 @@ describe('report and data quality', () => {
     expect(report).toContain('Missing bars in the period: AGG 0, SPY 1');
     expect(report).toContain('Results are hypotheses');
     expect(report).toContain('| Cash |');
+    expect(report).toContain('Policy-capped buy-and-hold SPY');
+    expect(report).toContain('## Simulation notes');
+    expect(report).toContain('Alpaca IEX history is limited');
+    expect(report).toContain('Policy caps: max position');
   });
 });

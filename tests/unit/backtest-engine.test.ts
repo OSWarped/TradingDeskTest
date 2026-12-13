@@ -139,6 +139,31 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
     expect(affordableQuantity(d('-5'), price, slippage, fee)).toBe(0n);
   });
 
+  it('reserves same-day sell costs before sizing buys so cash cannot go negative', () => {
+    const bars = Array.from({ length: 6 }, () => wide('0.10', '0.01'));
+    const spy = Array.from({ length: 6 }, () => wide('100', '1'));
+    const result = runEngine(
+      options(
+        dataset({ AGG: bars, GLD: bars, SPY: spy }),
+        scripted({
+          0: { AGG: '0.0002', SPY: '0.94' },
+          2: { AGG: '0.000199', GLD: '0.0596', SPY: '0.9402' },
+        }),
+        {
+          policy: policy({
+            feePerOrderUsd: '1.00',
+            slippageBps: '0',
+            cashReservePct: '0.000001',
+            maxPositionPct: '99',
+          }),
+          limitBandBps: d('0'),
+        },
+      ),
+    );
+    for (const mark of result.marks) expect(d(mark.cash).isNegative()).toBe(false);
+    for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+  });
+
   it('fits weights to the position limit and the cash reserve', () => {
     const fitted = fitWeights(
       new Map([
@@ -148,8 +173,8 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
       policy({ maxPositionPct: '50', cashReservePct: '10' }).policy,
     );
     // Caps: SPY 0.6 → 0.5; total 0.9 fits the 0.9 budget.
-    expect(fitted.get('SPY')?.toString()).toBe('0.500000000000');
-    expect(fitted.get('AGG')?.toString()).toBe('0.4');
+    expect(fitted.get('SPY')?.toString()).toBe('0.4999999999998');
+    expect(fitted.get('AGG')?.toString()).toBe('0.3333333333332');
     const scaled = fitWeights(
       new Map([['SPY', d('1')]]),
       policy({ maxPositionPct: '95', cashReservePct: '5' }).policy,
@@ -159,16 +184,28 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
 });
 
 describe('risk gate (M04 evaluator, in-memory state)', () => {
+  it('expires a continuously rejected target after exactly 20 decision days', () => {
+    const bars = Array.from({ length: 25 }, () => wide('100', '1'));
+    const result = runEngine(
+      options(dataset({ SPY: bars }), holdStrategy('SPY'), {
+        policy: policy({ allowedSymbols: ['AGG'] }),
+      }),
+    );
+    expect(result.rejections).toHaveLength(20);
+    expect(result.targets[0]?.outcome).toBe('EXPIRED');
+    expect(result.targets[0]?.settledOn).toBe(result.rejections[19]?.date);
+  });
+
   it('records rejected proposals with their reason codes and places nothing', () => {
     const data = dataset({ SPY: [flat('100'), fillDay, flat('100')] });
     const result = runEngine(
       options(data, holdStrategy('SPY'), { policy: policy({ allowedSymbols: ['AGG'] }) }),
     );
     expect(result.trades).toEqual([]);
-    expect(result.rejections).toHaveLength(1);
+    expect(result.rejections).toHaveLength(2);
     expect(result.rejections[0]?.reasons).toContain('INSTRUMENT_NOT_ALLOWED');
-    expect(result.targets[0]?.outcome).toBe('REJECTED');
-    expect(result.decisions).toEqual({ approved: '0', rejected: '1' });
+    expect(result.targets[0]?.outcome).toBe('OPEN');
+    expect(result.decisions).toEqual({ approved: '0', rejected: '2' });
   });
 
   it('latches the drawdown kill switch and refuses later buys but not sells', () => {
@@ -191,6 +228,7 @@ describe('risk gate (M04 evaluator, in-memory state)', () => {
     expect(result.trades.map((trade) => trade.side)).toEqual(['BUY', 'SELL']);
     expect(result.rejections.map((rejection) => rejection.date)).toEqual([
       '2020-01-10',
+      '2020-01-13',
       '2020-01-15',
     ]);
     for (const rejection of result.rejections)
@@ -360,5 +398,17 @@ describe('metrics (known answers computed independently)', () => {
     expect(metrics.sharpe).toBeNull();
     expect(metrics.annualizedReturn).toBe('0.000000');
     expect(computeMetrics(flatMarks.slice(0, 1), []).annualizedReturn).toBeNull();
+  });
+
+  it('reports n/a instead of failing when short-run CAGR exceeds decimal bounds', () => {
+    for (const end of ['150.00', '66.00']) {
+      const marks = ['100.00', end].map((equity, index) => ({
+        date: `2020-01-0${String(index + 6)}`,
+        cash: equity,
+        positionsValue: '0.00',
+        equity,
+      }));
+      expect(computeMetrics(marks, []).annualizedReturn).toBeNull();
+    }
   });
 });

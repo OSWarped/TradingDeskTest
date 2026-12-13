@@ -1,6 +1,6 @@
 # Milestone 05 — Strategy development and backtesting
 
-**Status: IMPLEMENTED 2026-12-13, AWAITING INDEPENDENT REVIEW AND OWNER ACCEPTANCE.**
+**Status: M05-R1 IMPLEMENTED 2026-12-13, AWAITING INDEPENDENT REVERIFICATION AND OWNER ACCEPTANCE.**
 
 - **Authorization:** signed by the owner (OSWarped) on 2026-12-13 (`M05-AUTHORIZATION.md`).
 - **Branch:** `feature/m05-backtesting`, from `50b1023` (`feature/m04-risk-management`), worked in a separate worktree. M02 and M04 are not merged, so this branch stacks on M04.
@@ -75,3 +75,7 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy C:\Users\blake\Tra
   - a missing holdout guard.
 - **Scope.** No change under `src/core/risk`, `src/infrastructure/risk`, `src/config/risk-config.ts`, `native`, the persistence or storage track, `vitest.config.ts` or `package-lock.json`. `.gitignore` needed no entries, because datasets and results live outside the repository.
 - **Evidence.** The probe logs, the per-file results and every gate run are in the evidence folder.
+
+## M05-R1 remediation
+
+The owner authorized M05-R1 on 2026-12-13 with selections S1, R1, L1, P0, N1, 06a ACCEPT, 06b ACCEPT, C2, W1 and G1. Engine version `m05-engine-v2` reserves same-day sell costs, skips cost-negative sells that could make cash negative, retries rejected targets for at most 20 decision days, requires dataset hashes for runs, freezes strategy-visible data, and reports bounded CAGR as `n/a` when it cannot be computed. Weight fitting now scales proportionally, preserving the requested mix. Results and reports include requested and effective weights, policy caps, a policy-capped buy-and-hold comparison, late-starting IEX data findings and the accepted simulation semantics. M05-R1 remains subject to independent reverification; this record does not mark owner acceptance.

@@ -1,4 +1,4 @@
-import { Decimal } from '../money/decimal.js';
+import { Decimal, DecimalError } from '../money/decimal.js';
 import { power, sqrt } from './decimal-math.js';
 import type { DailyMark, TradeRecord } from './engine.js';
 
@@ -63,14 +63,19 @@ export function computeMetrics(
   const totalReturn = last.divide(first, returnScale, 'HALF_EVEN').subtract(one);
 
   let annualizedReturn: string | null = null;
-  if (n > 0 && last.isPositive())
-    annualizedReturn = round(
-      power(
-        last.divide(first, 24, 'HALF_EVEN'),
-        year.divide(Decimal.parse(String(n)), 12, 'HALF_EVEN'),
-        returnScale,
-      ).subtract(one),
-    );
+  if (n > 0 && last.isPositive()) {
+    try {
+      annualizedReturn = round(
+        power(
+          last.divide(first, 24, 'HALF_EVEN'),
+          year.divide(Decimal.parse(String(n)), 12, 'HALF_EVEN'),
+          returnScale,
+        ).subtract(one),
+      );
+    } catch (error) {
+      if (!(error instanceof DecimalError) || error.code !== 'DECIMAL_BOUNDS') throw error;
+    }
+  }
 
   let annualizedVolatility: string | null = null;
   let sharpe: string | null = null;

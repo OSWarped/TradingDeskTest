@@ -68,7 +68,9 @@ export interface RunResult {
   readonly manifest: RunManifest;
   readonly strategy: { readonly metrics: Metrics; readonly engine: EngineResult };
   readonly benchmark: { readonly metrics: Metrics; readonly engine: EngineResult };
+  readonly cappedBenchmark: { readonly metrics: Metrics; readonly engine: EngineResult };
   readonly cash: { readonly metrics: Metrics };
+  readonly policyLimits: { readonly maxPositionPct: string; readonly cashReservePct: string };
   readonly selfCheck: {
     readonly outcome: 'PASS' | 'FAIL';
     readonly gatedRejections: string;
@@ -82,11 +84,18 @@ export interface RunResult {
       readonly change: string;
     }[];
     readonly largeMovesTotal: string;
+    readonly lateStartingSymbols: readonly {
+      readonly symbol: string;
+      readonly requestedStart: string;
+      readonly firstBar: string;
+    }[];
   };
+  readonly simulationNotes: readonly string[];
   readonly limitations: readonly string[];
 }
 
 export const limitations: readonly string[] = [
+  'Alpaca IEX history is limited (roughly 2016 onward); a dataset may begin later than requested.',
   'IEX is a single venue: its daily OHLCV can differ from consolidated (SIP) data and its volume is a small fraction of total volume.',
   'Adjusted prices (adjustment=all) embed later splits and dividends, a known and accepted form of look-ahead in price levels.',
   'Fills are simulated from daily bars (F1: the limit must be traded through); real fills, queue position and intraday paths are not modelled.',
@@ -206,11 +215,23 @@ export function runBacktest(input: RunInput): RunResult {
     gated.rejections.length === 0;
 
   const gaps: Record<string, string> = {};
+  const lateStartingSymbols: { symbol: string; requestedStart: string; firstBar: string }[] = [];
   const largeMoves: { symbol: string; date: string; change: string }[] = [];
   let largeMovesTotal = 0;
   const threshold = Decimal.parse(largeMoveThreshold);
   for (const symbol of dataset.content.symbols) {
     const series = dataset.series.get(symbol) ?? [];
+    const firstBar = series.find((bar) => bar !== undefined);
+    if (
+      firstBar !== undefined &&
+      Date.parse(`${firstBar.date}T00:00:00Z`) - Date.parse(`${dataset.content.start}T00:00:00Z`) >
+        10 * 24 * 60 * 60 * 1000
+    )
+      lateStartingSymbols.push({
+        symbol,
+        requestedStart: dataset.content.start,
+        firstBar: firstBar.date,
+      });
     let missing = 0;
     let previous: Decimal | undefined;
     for (let index = fromIndex; index <= toIndex; index++) {
@@ -244,13 +265,31 @@ export function runBacktest(input: RunInput): RunResult {
       metrics: computeMetrics(benchmarkRun.marks, benchmarkRun.trades),
       engine: benchmarkRun,
     },
+    cappedBenchmark: {
+      metrics: computeMetrics(ungated.marks, ungated.trades),
+      engine: ungated,
+    },
     cash: { metrics: computeMetrics(cashMarks(strategyRun.marks, input.initialCash), []) },
+    policyLimits: {
+      maxPositionPct: policy.policy.maxPositionPct,
+      cashReservePct: policy.policy.cashReservePct,
+    },
     selfCheck: {
       outcome: same ? 'PASS' : 'FAIL',
       gatedRejections: String(gated.rejections.length),
       description: `S-HOLD ${input.benchmarkSymbol} through the M04 risk gate equals the same target sized to the policy without the gate.`,
     },
-    dataQuality: { gaps, largeMoves, largeMovesTotal: String(largeMovesTotal) },
+    dataQuality: {
+      gaps,
+      largeMoves,
+      largeMovesTotal: String(largeMovesTotal),
+      lateStartingSymbols,
+    },
+    simulationNotes: [
+      `The S-HOLD self-check compares the risk-gated policy-fitted target with the same policy-fitted target without the gate; uncapped ${input.benchmarkSymbol} and policy-capped buy-and-hold are reported separately.`,
+      'Data-age, account-age, clock-age and market-closed rules always pass because simulated inputs are stamped at the decision instant; results cannot contain STALE_* or MARKET_CLOSED rejections.',
+      'The daily-loss halt compares close d-1 with close d-2 and therefore applies on the session after a qualifying loss; this is stricter at the open than live M04.',
+    ],
     limitations,
   };
 }

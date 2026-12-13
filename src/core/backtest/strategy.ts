@@ -44,7 +44,7 @@ export class BarView {
   }
 
   public get symbols(): readonly string[] {
-    return this.#dataset.content.symbols;
+    return Object.freeze([...this.#dataset.content.symbols]);
   }
 
   public date(index: number = this.#today): string {

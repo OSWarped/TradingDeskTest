@@ -52,6 +52,7 @@ export function renderReport(result: RunResult): string {
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     row(`${manifest.strategy.id} (risk-gated)`, result.strategy.metrics),
     row(`Buy-and-hold ${manifest.benchmarkSymbol}`, result.benchmark.metrics),
+    row(`Policy-capped buy-and-hold ${manifest.benchmarkSymbol}`, result.cappedBenchmark.metrics),
     row('Cash', result.cash.metrics),
     '',
     `Maximum drawdown of the strategy: ${result.strategy.metrics.maxDrawdownPeakDate ?? 'n/a'} to ${result.strategy.metrics.maxDrawdownTroughDate ?? 'n/a'}.`,
@@ -69,6 +70,14 @@ export function renderReport(result: RunResult): string {
     }`,
     `- Kill switch latched: ${result.strategy.engine.riskState.killSwitchLatched ? `yes, on ${result.strategy.engine.riskState.latchedOn ?? 'n/a'} (never re-armed in a backtest)` : 'no'}`,
     `- Unfilled (expired) orders: ${String(result.strategy.engine.expired.length)}`,
+    `- Sells skipped because costs could make cash negative: ${String(result.strategy.engine.skippedCosts.length)}`,
+    `- Policy caps: max position ${result.policyLimits.maxPositionPct}%; cash reserve ${result.policyLimits.cashReservePct}%`,
+    `- Capped targets: ${String(result.strategy.engine.targets.filter((target) => target.capped).length)} of ${String(result.strategy.engine.targets.length)}`,
+    `- First target requested/effective weights: ${
+      result.strategy.engine.targets[0] === undefined
+        ? 'none'
+        : `${JSON.stringify(result.strategy.engine.targets[0].weights)} / ${JSON.stringify(result.strategy.engine.targets[0].effectiveWeights)}`
+    }`,
     '',
     '## Self-check',
     '',
@@ -80,6 +89,20 @@ export function renderReport(result: RunResult): string {
       .map(([symbol, count]) => `${symbol} ${count}`)
       .join(', ')}`,
     `- Daily moves above 25%: ${result.dataQuality.largeMovesTotal}`,
+    `- Symbols starting more than 10 calendar days late: ${
+      result.dataQuality.lateStartingSymbols.length === 0
+        ? 'none'
+        : result.dataQuality.lateStartingSymbols
+            .map(
+              (finding) =>
+                `${finding.symbol} requested ${finding.requestedStart}, first bar ${finding.firstBar}`,
+            )
+            .join('; ')
+    }`,
+    '',
+    '## Simulation notes',
+    '',
+    ...result.simulationNotes.map((note) => `- ${note}`),
     '',
     '## Limitations',
     '',
