@@ -59,3 +59,25 @@ During active IEX market hours, stop any other stream using the same account and
 For after-hours testing, run `npm.cmd run verify:stream:test` on Windows or `npm run verify:stream:test` on Linux. The diagnostic uses the existing paper key ID and secret from your environment and always subscribes to `FAKEPACA` quotes and trades on Alpaca's synthetic test stream. It ignores the operational watchlist and database path. The window defaults to 60 seconds and can be set with `STREAM_DIAGNOSTIC_WINDOW_MS` (100–300,000). Stop other streams using the same account before running it. Its report shows authentication, subscription, committed synthetic counts, and durable eligibility counts. A successful test run verifies synthetic ingestion and persistence. Use the separate IEX command during active market hours to verify actual observations.
 
 For continuous operation, run `npm.cmd run build` and `node --env-file-if-exists=.env dist/main.js`. Stop with Ctrl+C. Run `npm.cmd run inspect:market` to read persisted counts, latest prices, and grouped ingest-time eligibility. It loads the local environment file and uses `MARKET_DB_PATH` or the monitor's default path. A path passed after `--` takes precedence. Start the monitor once to migrate an older database before inspection. The inspector opens the database read-only and may ask you to retry if the writer holds a lock. Use one writer per database on local storage. The [Milestone 02 record](docs/milestones/M02-CONTINUOUS-MONITORING.md) covers limits, gaps, restart behavior, and remaining verification.
+
+## Risk management (Milestone 04)
+
+Milestone 04 adds a deterministic, fail-closed risk decision component. It is implemented and awaiting independent review. It evaluates a proposal against account, position, open-order, market-data and clock snapshots, and it records every decision before returning it. It places no orders, and an approval authorizes nothing. The normal startup does not start it. See the [Milestone 04 record](docs/milestones/M04-RISK-MANAGEMENT.md).
+
+Every risk setting is required and has no default:
+
+- the decision database: `RISK_DECISION_DB_PATH`, `RISK_DECISION_DB_MAX_MIB` and `RISK_DECISION_RETENTION_DAYS`;
+- the symbol allow-list: `RISK_ALLOWED_SYMBOLS`;
+- percentage limits: `RISK_CASH_RESERVE_PCT`, `RISK_MAX_POSITION_PCT` and `RISK_MAX_POSITIONS`, plus `RISK_DAILY_LOSS_PCT` and `RISK_DRAWDOWN_PCT`;
+- rate limits: `RISK_RATE_WINDOW_SECONDS`, `RISK_RATE_GLOBAL_MAX` and `RISK_RATE_SYMBOL_MAX`;
+- costs: `RISK_FEE_PER_ORDER_USD` and `RISK_SLIPPAGE_BPS`;
+- staleness: `RISK_MARKET_DATA_MAX_AGE_SECONDS`, `RISK_ACCOUNT_MAX_AGE_SECONDS`, `RISK_CLOCK_MAX_AGE_SECONDS` and `RISK_FUTURE_TOLERANCE_SECONDS`.
+
+The decision database must be outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data` and must differ from `MARKET_DB_PATH`.
+
+The component starts unarmed and refuses every proposal until the owner arms it. Arming, and clearing a latched drawdown kill switch, are owner-only actions:
+
+```sh
+npm.cmd run risk:control -- status
+npm.cmd run risk:control -- arm --actor <owner> --reason "<why>" --confirm
+```

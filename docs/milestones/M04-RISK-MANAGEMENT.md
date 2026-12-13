@@ -1,0 +1,105 @@
+# Milestone 04 — Deterministic risk management
+
+**Status: IMPLEMENTED, AWAITING INDEPENDENT REVIEW.**
+
+- **Authorization:** the owner (OSWarped), 2026-12-12.
+- **Branch:** `feature/m04-risk-management`, from `a37adb8`, in parallel with Milestone 02.
+- **Merge and acceptance:** M04 cannot be merged or accepted before M02 approval.
+- **Not approval:** this record is not owner approval and not independent review.
+
+## Scope delivered
+
+- **Lossless money (DI-05, [ADR 0014](../architecture/decisions/0014-lossless-money.md)).** An exact `bigint` decimal with canonical parsing, bounded digits and scale, explicit rounding modes, checked division, and USD-only `Money`.
+- **Deterministic fail-closed evaluation (DI-08, [ADR 0015](../architecture/decisions/0015-risk-evaluation.md)).** A pure `evaluateRisk` with the owner-confirmed rule set, a closed reason-code enumeration, a configuration hash and a canonical snapshot digest. It never throws.
+- **Contracts.**
+  - `TradeProposalV2`: adds a LIMIT order type, limit price, DAY time in force and correlation id.
+  - `RiskDecisionV2`: closed reason codes, policy version and hash, snapshot digest, and a recorded flag.
+  - The risk snapshot and decision-record types.
+  - An optional `AccountSummary.lastEquity`, mapped from `last_equity` on the existing paper account endpoint. No new endpoint.
+- **Decision persistence ([ADR 0016](../architecture/decisions/0016-risk-decision-store.md)).** A separate rollback-journal SQLite database:
+  - `synchronous=FULL`;
+  - a 64 MiB budget enforced as a hard page limit;
+  - 365-day retention;
+  - append-only triggers;
+  - atomic decision-plus-state transactions;
+  - record hashes that can be verified on read-back.
+- **Service and owner control.**
+  - `createRiskManagement` returns APPROVED only after the record commits. If recording fails, it returns `REJECTED`/`DECISION_NOT_RECORDED` and becomes degraded.
+  - `npm run risk:control` is the only path that arms the component or clears the kill switch. It requires `--actor`, `--reason` and `--confirm`, and records the action.
+  - `composeRiskManagement` wires the service. `main.ts` does not start it, because there is no consumer until M05/M06.
+
+M04 places no orders. It adds no write endpoint, creates no `ExecutionRequest`, and makes no AI calls.
+
+## Rules and reason codes
+
+| Rule                 | Reason codes                                                                                                                                                     | Applies to                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Fail closed          | `CONFIG_INVALID`, `INPUT_MISSING`, `INPUT_INVALID`, `ARITHMETIC_REFUSED`, `EVALUATION_ERROR`, `DECISION_NOT_RECORDED`                                            | All                                               |
+| Arming               | `RISK_NOT_ARMED` (the store starts unarmed)                                                                                                                      | All                                               |
+| Instrument and order | `CURRENCY_NOT_SUPPORTED`, `INSTRUMENT_NOT_ALLOWED`, `INSTRUMENT_CLASS_UNSUPPORTED`, `ORDER_TYPE_NOT_ALLOWED`, `TIME_IN_FORCE_NOT_ALLOWED`, `FRACTIONAL_QUANTITY` | All                                               |
+| Long-only sells      | `SELL_EXCEEDS_HOLDING` (held long − open sells)                                                                                                                  | SELL                                              |
+| Account guard        | `ACCOUNT_STATUS` (≠ `ACTIVE`), `ACCOUNT_BLOCKED`, `ACCOUNT_NEGATIVE_CASH`, `ACCOUNT_SHORT_POSITION`                                                              | All                                               |
+| Cash-only            | `INSUFFICIENT_CASH`, `CASH_RESERVE`                                                                                                                              | BUY                                               |
+| Exposure             | `POSITION_LIMIT`, `MAX_POSITIONS`                                                                                                                                | BUY                                               |
+| Losses               | `DAILY_LOSS_HALT`, `DRAWDOWN_KILL_SWITCH` (latched)                                                                                                              | BUY (sells of held shares allowed, selection (g)) |
+| Operations           | `MODE_NOT_PAPER`, `MARKET_CLOSED`, `STALE_MARKET_DATA`, `STALE_ACCOUNT`, `STALE_CLOCK`, `ORDER_RATE_LIMIT`                                                       | All                                               |
+
+## Owner selections (recorded owner decisions)
+
+| Selection             | Owner decision                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (a) Baseline          | In parallel with M02, from `a37adb8`. No merge or acceptance before M02 approval.                                                                                                                                                                                                                                                   |
+| (b) Git               | Commits to `feature/m04-risk-management` and pushes of that branch to origin only.                                                                                                                                                                                                                                                  |
+| (c) Decimal           | In-house on `bigint`. No dependency.                                                                                                                                                                                                                                                                                                |
+| (d) Instruments       | Allow-list: SPY, QQQ, VTI, IWM, DIA, AAPL, MSFT, NVDA, AMZN, GOOGL.                                                                                                                                                                                                                                                                 |
+| (e) Fractional shares | Not allowed.                                                                                                                                                                                                                                                                                                                        |
+| (f) Order types       | LIMIT with DAY time in force only.                                                                                                                                                                                                                                                                                                  |
+| (g) Halted sells      | Exposure-reducing sells of held shares allowed during both halts.                                                                                                                                                                                                                                                                   |
+| (h) Limits            | Cash reserve 5% of equity. Max position 10% of equity after fill. Max 10 positions. Daily loss 2% of start-of-day equity. Kill switch at 15% from peak. Rate limits: 10 approvals per rolling 60 s globally and 1 per symbol. Fees USD 0. Slippage 10 bps. Staleness 60 s for market data, account and clock. Future tolerance 2 s. |
+| (i) Equity references | Start of day from `last_equity` on the existing account endpoint. Peak tracked locally from the first recorded equity after arming.                                                                                                                                                                                                 |
+| (j) Open orders       | Supplied as input. A missing list refuses.                                                                                                                                                                                                                                                                                          |
+| (k) Persistence       | Separate SQLite database, `DELETE` journal mode, `synchronous=FULL`. `RISK_DECISION_DB_PATH` must be outside the operational data roots and different from `MARKET_DB_PATH`. 64 MiB budget, 365-day retention.                                                                                                                      |
+| Other                 | No signed `qualify.ps1` gate. Account values are never logged.                                                                                                                                                                                                                                                                      |
+
+The limits are supplied through the required `RISK_*` environment keys listed in the README. The implementation has no defaults for them.
+
+## Interpretations needing an owner decision
+
+Each item below was implemented in the more restrictive direction. Each needs owner confirmation or a change.
+
+1. **Re-arm resets the peak.** Arming and re-arming both clear the recorded peak, so the next fresh equity becomes the new peak. Without this reset, re-arming after a 15% drawdown would latch again on the next evaluation. The authorization defines the first arm only.
+2. **Open-order staleness.** Open orders use the account window (60 s). The authorization gives windows for market data, account and positions, and clock, but none for open orders.
+3. **Open buys count toward exposure.** Position value after fill includes open buy orders for the symbol. The position count includes symbols with open buys.
+4. **Rate-limit scope.** The rate limit counts approved sells as well as buys. An approval exactly 60 s old is outside the window.
+5. **Engineering resource bounds.** These are not risk limits:
+   - lists of at most 1,000 positions, orders and approvals;
+   - identifiers ≤ 128 characters and rationale ≤ 4,096;
+   - decimal inputs ≤ 38 digits and scale 18;
+   - retention pruning in batches of at most 500.
+6. **`CASH_RESERVE` duplicates `INSUFFICIENT_CASH`.** Rule 2 includes the reserve, so the two conditions are algebraically identical. Both codes are always reported together.
+7. **The daily halt depends on the provider.** "Until the next trading session" relies on Alpaca rolling `last_equity` at each session.
+
+## Tests
+
+`npm run check` on installed Node v24.14.0 exits 0 with **482 passed / 100 skipped** (28 files passed, 2 skipped). The baseline at `a37adb8` was 267 / 100. The 215 additions are all new M04 tests, and the 100 skips are unchanged.
+
+| File                                            | Tests | Coverage                                                                                                                                                                                                                     |
+| ----------------------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/unit/risk-evaluator.test.ts`             |    99 | Rules 1–7 on approve and reject paths, exact boundaries and ±1 step (cent, share or nanosecond), combined violations, the buying-power sweep, a fixed-seed cash property (1,000 cases), and determinism under permuted input |
+| `tests/unit/money-decimal.test.ts`              |    47 | Canonical parsing and refusals, digit and scale bounds, half-ulp rounding in every mode, division by zero, overflow, and fixed-seed identities (2,000 pairs)                                                                 |
+| `tests/unit/risk-config.test.ts`                |    46 | Every key required, boundary values, path rules (operational roots, `MARKET_DB_PATH`, extension)                                                                                                                             |
+| `tests/integration/risk-decision-store.test.ts` |    11 | DELETE/FULL mode, unarmed start, records verified on read-back, rate limit fed from the store, latch across restart, owner-only clearing, triggers, budget exhaustion, retention, rollback, WAL-sidecar refusal              |
+| `tests/integration/risk-management.test.ts`     |     7 | Approval only after recording, no account values in logs, rejection of spoofed caller state, degraded on recording or pruning failure, owner command confirmation, separation of the evaluation service from owner control   |
+| `tests/unit/alpaca-last-equity.test.ts`         |     5 | `last_equity` mapping, absence and malformed values                                                                                                                                                                          |
+
+All tests use synthetic data, injected time and temporary directories. None uses a network, credentials, real account, order or sleep.
+
+## Known limitations
+
+- **DI-07 provenance is not end to end.** The record carries strategy, initiating event, correlation and proposal, but the chain from monitoring through a strategy is M05/M06 work.
+- **Execution is not implemented** (M06). An approval authorizes nothing.
+- **Live account snapshots are not integrated.** No consumer assembles real snapshots yet, and `main.ts` does not start the service.
+- **Real-session behavior is unverified** for the market-hours, staleness and `last_equity` rules.
+- **Only one fractional-share setting is exercised.** Fractional shares are fixed off by owner selection (e). The alternative setting is not selectable and is not tested.
+  EOF
+  cd ..; cd ../..; pwd

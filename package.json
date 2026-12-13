@@ -15,6 +15,7 @@
     "verify:stream": "node --env-file-if-exists=.env --import tsx src/verify-stream.ts",
     "verify:stream:test": "node --env-file-if-exists=.env --import tsx src/verify-stream-test.ts",
     "inspect:market": "node --env-file-if-exists=.env --import tsx src/inspect-market.ts",
+    "risk:control": "node --env-file-if-exists=.env --import tsx src/risk-control.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",

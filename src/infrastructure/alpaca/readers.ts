@@ -65,6 +65,7 @@ const accountSchema = z
     trading_blocked: z.boolean(),
     account_blocked: z.boolean(),
     transfers_blocked: z.boolean(),
+    last_equity: decimal.optional(),
   })
   .transform((value) => ({
     status: value.status,
@@ -76,6 +77,7 @@ const accountSchema = z
     tradingBlocked: value.trading_blocked,
     accountBlocked: value.account_blocked,
     transfersBlocked: value.transfers_blocked,
+    ...(value.last_equity === undefined ? {} : { lastEquity: value.last_equity }),
   }));
 const positionsSchema = z
   .array(

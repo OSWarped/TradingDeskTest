@@ -9,6 +9,10 @@ import type { MonitorConfig } from '../config/monitor-config.js';
 import { createMarketStream } from '../infrastructure/alpaca/market-stream.js';
 import { openMonitorStore } from '../infrastructure/sqlite-monitor-store.js';
 import { createMarketMonitor } from './market-monitor.js';
+import { randomUUID } from 'node:crypto';
+import type { RiskConfig } from '../config/risk-config.js';
+import { openRiskDecisionStore } from '../infrastructure/risk/sqlite-decision-store.js';
+import { createRiskManagement } from './risk-management.js';
 
 export function composeMonitor(
   config: MonitorConfig,
@@ -67,4 +71,29 @@ export function composeApplication(
     logger,
     providers.resource ? [providers.resource, ...resources] : resources,
   );
+}
+
+/**
+ * Compose the M04 risk decision service. Nothing in M04 starts it from
+ * `main.ts`: it has no consumer until strategies (M05) and paper execution (M06)
+ * are authorized. It places no orders.
+ */
+export function composeRiskManagement(
+  config: RiskConfig,
+  application: ApplicationConfig,
+  logger: ApplicationLogger,
+  now: () => string = () => new Date().toISOString(),
+) {
+  return createRiskManagement({
+    policy: config,
+    store: openRiskDecisionStore({
+      path: config.decisionDbPath,
+      maxBytes: config.decisionDbMaxBytes,
+      retentionDays: config.retentionDays,
+    }),
+    executionMode: application.executionMode,
+    now,
+    newDecisionId: randomUUID,
+    logger,
+  });
 }
