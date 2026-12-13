@@ -1,6 +1,6 @@
 # ADR 0016: Risk decision persistence
 
-- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) closed M04R-01 to M04R-05 after independent verification. M04-R2 (2026-12-12) addresses M04R1R-01 to M04R1R-03; the fixes await owner verification.
+- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) closed M04R-01 to M04R-05 after independent verification. M04-R2 (2026-12-12) closed M04R1R-01 to M04R1R-03 after independent verification. Open findings M04R2R-01 and M04R2R-02: `\??\` real-path forms are not refused (not reachable in production), and this ADR overstates the `\??\` coverage.
 - Date: 2026-12-12
 
 ## Decision
