@@ -38,14 +38,17 @@ export interface RiskConfig extends ValidatedPolicy {
 
 const operationalRoots = ['C:\\TradingDesk\\Data', 'D:\\TradingDesk\\Data'];
 
-function canonicalPath(path: string): string {
+/** Resolves a path to its real path, as `realpathSync.native` does. Injectable for tests. */
+export type RealPath = (path: string) => string;
+
+function canonicalPath(path: string, realpath: RealPath): string {
   const absolute = resolve(path);
   // Resolve the nearest existing ancestor so junctions and symlinks cannot hide the target.
   let existing = absolute;
   const suffix: string[] = [];
   for (;;) {
     try {
-      const real = realpathSync.native(existing);
+      const real = realpath(existing);
       return resolve(real, ...suffix.reverse());
     } catch {
       const parent = dirname(existing);
@@ -66,8 +69,13 @@ function canonicalPath(path: string): string {
  */
 const reservedDeviceName = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
+/** UNC, network, device or namespace form: `\\server`, `\\?\`, `\\.\`, `\??\`, any separators. */
+function nonLocalForm(path: string): boolean {
+  return /^[\\/]{2}/.test(path) || /^[\\/]\?\?[\\/]/.test(path);
+}
+
 function unsafePathForm(path: string): boolean {
-  if (/^[\\/]{2}/.test(path) || /^[\\/]\?\?[\\/]/.test(path)) return true;
+  if (nonLocalForm(path)) return true;
   const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? '';
   const rest = path.slice(drive.length);
   if (rest.includes(':')) return true;
@@ -103,7 +111,11 @@ function within(path: string, root: string): boolean {
 }
 
 /** Validate the decision database path against the owner's location rules. */
-export function validateDecisionDbPath(path: unknown, marketDbPath: string): string {
+export function validateDecisionDbPath(
+  path: unknown,
+  marketDbPath: string,
+  realpath: RealPath = realpathSync.native,
+): string {
   if (
     typeof path !== 'string' ||
     path.length === 0 ||
@@ -117,16 +129,24 @@ export function validateDecisionDbPath(path: unknown, marketDbPath: string): str
       'RISK_DECISION_DB_PATH must be a local drive path without device, network, stream or trailing-dot forms',
     );
   // A market path in one of these forms cannot be compared safely: fail closed.
-  if (/^[\\/]{2}/.test(marketDbPath) || /^[\\/]\?\?[\\/]/.test(marketDbPath))
+  if (nonLocalForm(marketDbPath))
     throw new ConfigurationError('RISK_DECISION_DB_PATH must differ from MARKET_DB_PATH');
-  const target = canonicalPath(path);
+  const target = canonicalPath(path, realpath);
+  // The real path is re-checked (M04-R2, finding M04R1R-02): a mapped drive, symlink
+  // or junction that resolves to a network or device form fails closed.
+  if (unsafePathForm(target))
+    throw new ConfigurationError(
+      'RISK_DECISION_DB_PATH must be a local drive path without device, network, stream or trailing-dot forms',
+    );
   if (parse(target).base.length <= 3)
     throw new ConfigurationError('RISK_DECISION_DB_PATH must be a .db file path');
   if (operationalRoots.some((root) => within(target, root) || within(resolve(path), root)))
     throw new ConfigurationError(
       'RISK_DECISION_DB_PATH must be outside the operational data roots',
     );
-  if (comparable(target) === comparable(canonicalPath(win32Stripped(resolve(marketDbPath)))))
+  const market = canonicalPath(win32Stripped(resolve(marketDbPath)), realpath);
+  // A market path whose real path is non-local cannot be compared safely: fail closed.
+  if (nonLocalForm(market) || comparable(target) === comparable(market))
     throw new ConfigurationError('RISK_DECISION_DB_PATH must differ from MARKET_DB_PATH');
   return target;
 }

@@ -38,6 +38,11 @@ const inputKeys = ['account', 'positions', 'openOrders', 'marketData', 'clock'] 
  * no older than the clock staleness window and no further ahead than the future
  * tolerance. A wall-clock jump makes the clock look stale or future-dated, so it
  * never moves the retention horizon.
+ *
+ * The instant recorded is min(host instant, provider clock observation)
+ * (M04-R2 selection A3, finding M04R1R-01). A host clock running ahead within
+ * the staleness window therefore cannot carry the horizon past the provider's
+ * clock, and a clock running behind only lengthens retention.
  */
 function corroboratedInstant(policy: ValidatedPolicy, at: bigint, clock: unknown): bigint | null {
   try {
@@ -46,7 +51,8 @@ function corroboratedInstant(policy: ValidatedPolicy, at: bigint, clock: unknown
     if (observed === null) return null;
     const maxAge = secondsToNanos(BigInt(policy.policy.clockMaxAgeSeconds));
     const tolerance = secondsToNanos(BigInt(policy.policy.futureToleranceSeconds));
-    return at - observed <= maxAge && observed - at <= tolerance ? at : null;
+    if (at - observed > maxAge || observed - at > tolerance) return null;
+    return observed < at ? observed : at;
   } catch {
     return null;
   }

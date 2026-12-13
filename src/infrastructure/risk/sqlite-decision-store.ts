@@ -166,6 +166,8 @@ export function verifyStoredDecision(stored: StoredDecision): boolean {
 class SqliteRiskDatabase {
   private readonly db: DatabaseSync;
   private readonly retentionNs: bigint;
+  /** The busy timeout read back from the connection (M04-R2, M04R1R-03). */
+  public readonly busyTimeoutMs: number;
 
   public constructor(options: DecisionStoreOptions) {
     const entry = lstatSync(options.path, { throwIfNoEntry: false });
@@ -180,6 +182,11 @@ class SqliteRiskDatabase {
       timeout: options.busyTimeoutMs ?? 0,
     });
     try {
+      const requestedTimeout = options.busyTimeoutMs ?? 0;
+      this.busyTimeoutMs = (
+        this.db.prepare('PRAGMA busy_timeout').get() as { timeout: number }
+      ).timeout;
+      if (this.busyTimeoutMs !== requestedTimeout) throw new RiskStoreError('busy-timeout');
       this.db.exec(
         'PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF',
       );
@@ -449,11 +456,23 @@ class SqliteRiskDatabase {
   }
 }
 
+const openedDatabases = new WeakMap<object, SqliteRiskDatabase>();
+
+/**
+ * The busy timeout a port's connection actually applies, as read back from SQLite
+ * on open. Infrastructure diagnostics only: it is not part of either core port.
+ */
+export function effectiveBusyTimeoutMs(port: RiskDecisionStore | RiskOwnerControl): number {
+  const database = openedDatabases.get(port);
+  if (!database) throw new RiskStoreError('port');
+  return database.busyTimeoutMs;
+}
+
 /** Open the evaluation-side port. It cannot arm the component or clear the kill switch. */
 export function openRiskDecisionStore(options: DecisionStoreOptions): RiskDecisionStore {
   // The service never waits on a lock: contention fails closed at once (selection L1).
   const database = new SqliteRiskDatabase({ ...options, busyTimeoutMs: 0 });
-  return {
+  const port: RiskDecisionStore = {
     decide(approvalsAfterNs, decide, trustedNowNs) {
       try {
         return database.transaction(() => {
@@ -478,6 +497,8 @@ export function openRiskDecisionStore(options: DecisionStoreOptions): RiskDecisi
       database.close();
     },
   };
+  openedDatabases.set(port, database);
+  return port;
 }
 
 /** Open the owner-only control port, used solely by the owner-invoked command. */
@@ -486,11 +507,13 @@ export function openRiskOwnerControl(options: DecisionStoreOptions): RiskOwnerCo
     ...options,
     busyTimeoutMs: options.busyTimeoutMs ?? ownerBusyTimeoutMs,
   });
-  return {
+  const port: RiskOwnerControl = {
     arm: (input) => ({ action: database.arm(input) }),
     status: () => database.status(),
     close: () => {
       database.close();
     },
   };
+  openedDatabases.set(port, database);
+  return port;
 }

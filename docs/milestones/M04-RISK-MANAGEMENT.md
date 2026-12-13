@@ -7,7 +7,8 @@
 - **Merge and acceptance:** M04 cannot be merged or accepted before M02 approval.
 - **Independent review:** `M04_ACCEPTANCE_RECOMMENDED_WITH_NON_BLOCKING_FINDINGS` at `2f25b09`. See [Independent review and owner acceptance](#independent-review-and-owner-acceptance).
 - **Owner acceptance:** recorded 2026-12-12 at the owner's direction. Under selection (a), the acceptance takes effect and merge is allowed only after M02 approval.
-- **M04-R1 remediation:** authorized by the owner 2026-12-12. All five review findings were independently verified and closed on 2026-12-12 (`b8c2d3e`). Three new non-blocking findings (M04R1R-01 to M04R1R-03) are open and assigned to M04-R2. See [M04-R1 remediation](#m04-r1-remediation).
+- **M04-R1 remediation:** authorized by the owner 2026-12-12. All five review findings were independently verified and closed on 2026-12-12 (`b8c2d3e`). Three new non-blocking findings (M04R1R-01 to M04R1R-03) were assigned to M04-R2. See [M04-R1 remediation](#m04-r1-remediation).
+- **M04-R2 remediation:** authorized by the owner 2026-12-12. M04R1R-01 to M04R1R-03 are `FIXED_AWAITING_VERIFICATION (M04-R2)`. See [M04-R2 remediation](#m04-r2-remediation).
 
 ## Scope delivered
 
@@ -150,3 +151,17 @@ The owner authorized M04-R1 on 2026-12-12 with these selections: all three obser
 | M04R1R-03 | Informational | Test gaps: no test of junction or link resolution in the location check, and no test that the owner port applies the 2000 ms busy wait.                                                                                                                         |
 
 ADR 0016 overstates two points until M04-R2: that a forward clock jump "deletes nothing" (true only beyond the staleness window, see M04R1R-01), and that every listed path form is tested (junction resolution is not).
+
+## M04-R2 remediation
+
+The owner authorized M04-R2 on 2026-12-12 with these selections: A3 (the trusted instant is `min(host instant, clock observation)`), J1 (roots tested with an injected real-path double), K2 (`MARKET_DB_PATH` stream and device-name forms left as is, and noted in ADR 0016), G1 and E1. The baseline was `0d9c1d7` (543 passed / 100 skipped). No risk rule, limit, reason code, rounding policy, contract, port or earlier selection changed.
+
+| ID        | Status                                 | Fix                                                                                                                                                                                                                                                                                                                                 |
+| --------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M04R1R-01 | `FIXED_AWAITING_VERIFICATION (M04-R2)` | `risk-management.ts` writes `min(host instant, clock observation)` as the trusted instant. The reviewer's reproduction (host 59 s ahead, correct clock input) keeps `d-1`. Expiry is tested on provider time, exactly at 365 days and 1 ns later.                                                                                   |
+| M04R1R-02 | `FIXED_AWAITING_VERIFICATION (M04-R2)` | `risk-config.ts` re-checks the resolved real path of both the decision path and the market path, and refuses UNC, device and namespace results. `validateDecisionDbPath` accepts an injected real-path function, which defaults to `realpathSync.native`.                                                                           |
+| M04R1R-03 | `FIXED_AWAITING_VERIFICATION (M04-R2)` | Real temp-tree junction tests cover the market comparison, and the roots are tested through a junction plus a double (J1). The store reads back `PRAGMA busy_timeout` and refuses a mismatch; tests confirm the owner default is 2000 and the service port is always 0, with no real wait. ADR 0016's two overclaims are corrected. |
+
+**Existing tests edited:** only the trusted-instant edge test that §3.1 of the authorization allows. It now expects the clock observation instead of the host instant.
+
+These fixes await the owner's verification. Closing the findings, and any merge (which also requires M02 approval), belong to the owner.

@@ -153,10 +153,11 @@ describe('M04R-02 retention under a forward wall-clock jump (selection R1)', () 
     now = '2026-12-14T15:01:00.000000001Z';
     service.evaluate(proposal({ id: 'p-c' }), inputsAt(T));
     expect(meta()).toEqual({ value: '0' });
-    // Exactly at the staleness and tolerance edges the instant is corroborated.
+    // Exactly at the staleness edge the instant is corroborated. M04-R2 (A3): the
+    // trusted instant is min(host, provider clock), here the clock observation T.
     now = '2026-12-14T15:01:00Z';
     service.evaluate(proposal({ id: 'p-d' }), inputsAt(T));
-    expect(meta()).toEqual({ value: '1797260460000000000' });
+    expect(meta()).toEqual({ value: '1797260400000000000' });
     void service.resource.dispose();
   });
 });
