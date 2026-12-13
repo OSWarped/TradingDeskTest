@@ -1,12 +1,12 @@
 # Preliminary roadmap
 
-Milestones 00 and 01 are approved. Milestone 02 is authorized for implementation. Milestone 03 and later require owner authorization.
+Milestones 00, 01 and 02 are approved. Milestone 02 was approved on 2026-12-13 on the current operational storage, with accepted limitations. Milestone 03 and later require owner authorization.
 
 On 2026-12-12 the owner reordered the milestones after Milestone 02. Deterministic risk management, backtesting, paper trading and measurement now come before AI agent orchestration. Milestone IDs are unchanged; only their order changed. The owner also paused the ADR 0010 storage track after W05B-R5 Phase 1 and moved the remaining work to a new Operational Hardening milestone. Profitability remains a hypothesis, as stated in the [charter](PROJECT_CHARTER.md).
 
 1. **Milestone 00 — Application Foundation (APPROVED 2026-12-03):** lifecycle, configuration, logging, core contracts, tests, and architecture records. See the [foundation record](milestones/M00-APPLICATION-FOUNDATION.md) and [deferred items](DEFERRED_ITEMS.md).
 2. **Milestone 01 — Brokerage and Market Data Connectivity (APPROVED 2026-12-03):** read-only paper brokerage and IEX stocks and ETFs. See the [implementation record](milestones/M01-PROVIDER-CONNECTIVITY.md).
-3. **Milestone 02 — Continuous Market Monitoring:** resilient ingestion and deterministic condition detection. See the [implementation record](milestones/M02-CONTINUOUS-MONITORING.md). Approval scope on the current operational storage is an open owner decision.
+3. **Milestone 02 — Continuous Market Monitoring:** resilient ingestion and deterministic condition detection. See the [implementation record](milestones/M02-CONTINUOUS-MONITORING.md). Owner-approved on 2026-12-13 on the current operational storage. M02-05, M02-06 and the December 4 incident are accepted limitations gated to Operational Hardening. The owner-run IEX stream verification is still pending.
 4. **Milestone 04 — Deterministic Risk Management:** independent, fail-closed authorization controls, including the deferred lossless-money and risk-authorization requirements.
 5. **Milestone 05 — Strategy Development and Backtesting:** reproducible strategy experiments on historical bars, measured against benchmarks and evaluated through the same risk controls.
 6. **Milestone 06 — Autonomous Paper Trading:** controlled end-to-end paper execution with complete decision provenance.

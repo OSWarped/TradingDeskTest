@@ -1,6 +1,6 @@
 # Milestone 02 — Continuous Market Monitoring
 
-Owner approval is pending independent remediation reverification and authenticated event verification. The original independent review returned `REMEDIATION_REQUIRED`. See the [remediation record](M02-REMEDIATION.md) for both findings and the corrected behavior. Implementation is isolated on `feature/m02-continuous-monitoring` from approved M01.
+**Status: OWNER-APPROVED 2026-12-13, WITH ACCEPTED LIMITATIONS.** On 2026-12-13 the owner (OSWarped) approved Milestone 02 on the current operational storage (rollback journal `DELETE`, `synchronous=FULL`). M02-05 (reader/writer contention), M02-06 (storage capacity and budget) and the unattributed December 4 incident are accepted limitations, gated to the Operational Hardening milestone. The approval was given before the owner-run authenticated IEX stream verification, which remains `NOT_RUN_AWAITING_OWNER` and is scheduled for 2026-12-14. Any problem it finds is handled as a post-approval finding. The original independent review returned `REMEDIATION_REQUIRED`. See the [remediation record](M02-REMEDIATION.md) for both findings and the corrected behavior. Implementation is isolated on `feature/m02-continuous-monitoring` from approved M01.
 
 ## Protocol and lifecycle
 
