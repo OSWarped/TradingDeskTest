@@ -63,6 +63,11 @@ export interface HistoricalBarsRequest {
   readonly end: string;
   readonly limit: number;
   readonly pageToken?: string;
+  /**
+   * Corporate-action adjustment (M05 owner selection A2). Omitted means `raw`,
+   * the M01 behaviour; `all` adjusts for splits and dividends.
+   */
+  readonly adjustment?: 'raw' | 'all';
 }
 
 export interface HistoricalBarsPage {

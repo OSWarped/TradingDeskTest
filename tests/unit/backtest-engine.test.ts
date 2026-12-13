@@ -1,0 +1,364 @@
+import { describe, expect, it } from 'vitest';
+import { Decimal } from '../../src/core/money/decimal.js';
+import {
+  affordableQuantity,
+  fitWeights,
+  runEngine,
+  worstCaseBuyCost,
+  type EngineOptions,
+} from '../../src/core/backtest/engine.js';
+import { computeMetrics } from '../../src/core/backtest/metrics.js';
+import type { BarView, Strategy, StrategyDecision } from '../../src/core/backtest/strategy.js';
+import { holdStrategy, rebalanceStrategy } from '../../src/core/strategies/strategies.js';
+import type { ValidatedDataset } from '../../src/core/backtest/dataset.js';
+import {
+  centsToPrice,
+  dataset,
+  flat,
+  policy,
+  prng,
+  wide,
+  type BarSpec,
+} from '../support/backtest-fixtures.js';
+
+const d = Decimal.parse;
+
+function options(
+  data: ValidatedDataset,
+  strategy: Strategy,
+  overrides: Partial<EngineOptions> = {},
+): EngineOptions {
+  return {
+    dataset: data,
+    strategy,
+    policy: policy(),
+    initialCash: d('10000.00'),
+    limitBandBps: d('50'),
+    fromIndex: 0,
+    toIndex: data.calendar.length - 1,
+    riskGate: true,
+    fitToPolicy: true,
+    label: 'T',
+    ...overrides,
+  };
+}
+
+/** A test strategy that issues the given weights on the given days. */
+function scripted(plan: Readonly<Record<number, Record<string, string>>>): Strategy {
+  return {
+    id: 'S-TEST',
+    version: '1',
+    parameters: {},
+    decide(view: BarView): StrategyDecision | null {
+      const weights = plan[view.today];
+      return weights === undefined ? null : { weights, rebalance: true };
+    },
+  };
+}
+
+const fillDay: BarSpec = { o: '99', h: '101', l: '98', c: '100' };
+
+describe('fill and fee arithmetic (owner fill model F1)', () => {
+  it('buys whole shares at min(open, limit) with slippage and fee, exactly', () => {
+    const data = dataset({ SPY: [flat('100'), fillDay, flat('100')] });
+    const result = runEngine(options(data, holdStrategy('SPY')));
+    // Target at day 0: weight fitted to 0.99; limit 100 × 1.005 = 100.50; floor(9900 / 100.50) = 98.
+    expect(result.targets[0]).toMatchObject({
+      issuedOn: '2020-01-06',
+      shares: { SPY: '98' },
+      settledOn: '2020-01-07',
+      outcome: 'COMPLETE',
+    });
+    expect(result.trades).toEqual([
+      {
+        date: '2020-01-07',
+        targetId: 'T-T1',
+        symbol: 'SPY',
+        side: 'BUY',
+        quantity: '98',
+        limitPrice: '100.50',
+        fillPrice: '99',
+        notional: '9702.00',
+        slippage: '4.86',
+        fee: '1.00',
+        cashAfter: '292.14',
+      },
+    ]);
+    expect(result.marks.map((mark) => mark.equity)).toEqual(['10000.00', '10092.14', '10092.14']);
+    expect(result.decisions).toEqual({ approved: '1', rejected: '0' });
+    expect(result.finalHoldings).toEqual({ SPY: '98' });
+  });
+
+  it('sells at max(open, limit) and credits proceeds net of slippage and fee', () => {
+    const data = dataset({
+      SPY: [flat('100'), fillDay, flat('100'), { o: '102', h: '103', l: '101', c: '102' }],
+    });
+    const result = runEngine(options(data, scripted({ 0: { SPY: '1' }, 2: {} })));
+    const sell = result.trades[1];
+    // Sell limit 100 × 0.995 = 99.50; open 102 is better: 98 × 102 = 9996.00.
+    expect(sell).toMatchObject({
+      side: 'SELL',
+      quantity: '98',
+      limitPrice: '99.50',
+      fillPrice: '102',
+    });
+    expect(sell?.notional).toBe('9996.00');
+    expect(sell?.slippage).toBe('5.00');
+    expect(sell?.cashAfter).toBe('10282.14'); // 292.14 + 9996.00 − 5.00 − 1.00
+    expect(result.finalHoldings).toEqual({});
+  });
+
+  it('requires the limit to be traded through: touching it does not fill', () => {
+    const touch: BarSpec = { o: '101', h: '102', l: '100.5', c: '101' };
+    const data = dataset({ SPY: [flat('100'), touch, wide('101', '2'), flat('101')] });
+    const result = runEngine(options(data, holdStrategy('SPY')));
+    expect(result.expired).toEqual([
+      {
+        date: '2020-01-07',
+        targetId: 'T-T1',
+        symbol: 'SPY',
+        side: 'BUY',
+        quantity: '98',
+        limitPrice: '100.50',
+      },
+    ]);
+    // Retried the next day from the new close and filled.
+    expect(result.trades).toHaveLength(1);
+    expect(result.trades[0]?.date).toBe('2020-01-08');
+  });
+
+  it('matches the evaluator rounding when sizing against cash', () => {
+    const price = d('100.50');
+    const slippage = d('5');
+    const fee = d('1.00');
+    expect(worstCaseBuyCost(price, d('98'), slippage, fee).toString()).toBe('9854.93');
+    const quantity = affordableQuantity(d('9854.93'), price, slippage, fee);
+    expect(quantity).toBe(98n);
+    expect(affordableQuantity(d('9854.92'), price, slippage, fee)).toBe(97n);
+    expect(affordableQuantity(d('1.00'), price, slippage, fee)).toBe(0n);
+    expect(affordableQuantity(d('-5'), price, slippage, fee)).toBe(0n);
+  });
+
+  it('fits weights to the position limit and the cash reserve', () => {
+    const fitted = fitWeights(
+      new Map([
+        ['AGG', d('0.4')],
+        ['SPY', d('0.6')],
+      ]),
+      policy({ maxPositionPct: '50', cashReservePct: '10' }).policy,
+    );
+    // Caps: SPY 0.6 → 0.5; total 0.9 fits the 0.9 budget.
+    expect(fitted.get('SPY')?.toString()).toBe('0.500000000000');
+    expect(fitted.get('AGG')?.toString()).toBe('0.4');
+    const scaled = fitWeights(
+      new Map([['SPY', d('1')]]),
+      policy({ maxPositionPct: '95', cashReservePct: '5' }).policy,
+    );
+    expect(scaled.get('SPY')?.toString()).toBe('0.950000000000');
+  });
+});
+
+describe('risk gate (M04 evaluator, in-memory state)', () => {
+  it('records rejected proposals with their reason codes and places nothing', () => {
+    const data = dataset({ SPY: [flat('100'), fillDay, flat('100')] });
+    const result = runEngine(
+      options(data, holdStrategy('SPY'), { policy: policy({ allowedSymbols: ['AGG'] }) }),
+    );
+    expect(result.trades).toEqual([]);
+    expect(result.rejections).toHaveLength(1);
+    expect(result.rejections[0]?.reasons).toContain('INSTRUMENT_NOT_ALLOWED');
+    expect(result.targets[0]?.outcome).toBe('REJECTED');
+    expect(result.decisions).toEqual({ approved: '0', rejected: '1' });
+  });
+
+  it('latches the drawdown kill switch and refuses later buys but not sells', () => {
+    const data = dataset({
+      SPY: [
+        wide('100', '1'),
+        wide('100', '1'), // buy fills
+        wide('50', '1'), // crash; strategy exits
+        wide('50', '1'), // sell fills
+        wide('60', '1'), // buy attempt: refused
+        wide('70', '1'),
+        wide('80', '1'), // buy attempt: still refused
+        wide('90', '1'),
+      ],
+    });
+    const plan = { 0: { SPY: '1' }, 2: {}, 3: { SPY: '1' }, 5: {}, 6: { SPY: '1' } };
+    const result = runEngine(
+      options(data, scripted(plan), { policy: policy({ drawdownPct: '20' }) }),
+    );
+    expect(result.trades.map((trade) => trade.side)).toEqual(['BUY', 'SELL']);
+    expect(result.rejections.map((rejection) => rejection.date)).toEqual([
+      '2020-01-10',
+      '2020-01-15',
+    ]);
+    for (const rejection of result.rejections)
+      expect(rejection.reasons).toContain('DRAWDOWN_KILL_SWITCH');
+    // The sell decision on 2020-01-09 already sees the breach and latches; sells stay allowed.
+    expect(result.riskState).toMatchObject({ killSwitchLatched: true, latchedOn: '2020-01-09' });
+    expect(result.riskState.peakEquity).toBe('10000.00');
+  });
+
+  it('applies the order rate limit across proposals of the same decision', () => {
+    const series = [flat('100'), wide('100', '1'), wide('100', '1'), wide('100', '1')];
+    const data = dataset({ AGG: series, SPY: series });
+    const result = runEngine(
+      options(data, rebalanceStrategy('SPY=0.5,AGG=0.4'), {
+        policy: policy({ rateGlobalMax: '1', rateSymbolMax: '1' }),
+      }),
+    );
+    expect(result.rejections).toHaveLength(1);
+    expect(result.rejections[0]).toMatchObject({ date: '2020-01-07', symbol: 'SPY' });
+    expect(result.rejections[0]?.reasons).toEqual(['ORDER_RATE_LIMIT']);
+    // The approval leaves the 60 s window by the next decision, so SPY is bought then.
+    expect(result.trades.map((trade) => `${trade.date} ${trade.symbol}`)).toEqual([
+      '2020-01-07 AGG',
+      '2020-01-08 SPY',
+    ]);
+    expect(result.targets[0]?.outcome).toBe('COMPLETE');
+  });
+
+  it('sizes every order inside cash, reserve and position limits (random property)', () => {
+    const random = prng(20261213);
+    for (let trial = 0; trial < 12; trial++) {
+      const days = 60;
+      const symbols = ['AGG', 'QQQ', 'SPY'];
+      const series: Record<string, BarSpec[]> = {};
+      for (const symbol of symbols) {
+        let cents = 5000 + Math.floor(random() * 20000);
+        series[symbol] = [];
+        for (let day = 0; day < days; day++) {
+          cents = Math.max(100, cents + Math.floor((random() - 0.5) * cents * 0.08));
+          const spread = 1 + Math.floor(random() * cents * 0.02);
+          series[symbol].push({
+            o: centsToPrice(cents),
+            h: centsToPrice(cents + spread),
+            l: centsToPrice(Math.max(1, cents - spread)),
+            c: centsToPrice(cents),
+          });
+        }
+      }
+      const plan: Record<number, Record<string, string>> = {};
+      for (let day = 0; day < days; day += 1 + Math.floor(random() * 6)) {
+        const weights: Record<string, string> = {};
+        let left = 1000;
+        for (const symbol of symbols) {
+          const share = Math.floor(random() * left);
+          left -= share;
+          if (share > 0) weights[symbol] = Decimal.of(BigInt(share), 3).toString();
+        }
+        plan[day] = weights;
+      }
+      const reserve = String(1 + Math.floor(random() * 20));
+      const cap = String(10 + Math.floor(random() * 70));
+      const result = runEngine(
+        options(dataset(series), scripted(plan), {
+          policy: policy({ cashReservePct: reserve, maxPositionPct: cap, drawdownPct: '99' }),
+          initialCash: d(centsToPrice(100000 + Math.floor(random() * 5000000))),
+        }),
+      );
+      for (const mark of result.marks) {
+        expect(d(mark.cash).isNegative()).toBe(false);
+        expect(d(mark.equity).compare(d(mark.cash).add(d(mark.positionsValue)))).toBe(0);
+      }
+      for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+      for (const rejection of result.rejections)
+        for (const reason of rejection.reasons)
+          expect(['INSUFFICIENT_CASH', 'CASH_RESERVE', 'POSITION_LIMIT']).not.toContain(reason);
+    }
+  });
+});
+
+describe('engine behaviour', () => {
+  it('skips orders without a reference price and expires orders without a bar', () => {
+    const data = dataset({
+      AGG: [flat('10'), flat('10'), flat('10'), flat('10')],
+      SPY: [flat('100'), null, wide('100', '1'), wide('100', '1')],
+    });
+    const result = runEngine(
+      options(data, holdStrategy('SPY'), { fitToPolicy: false, riskGate: false }),
+    );
+    // Day 1: SPY has no bar → expired. Day 2: no reference bar on day 1 → skipped. Day 3: fills.
+    expect(result.expired.map((order) => order.date)).toEqual(['2020-01-07']);
+    expect(result.trades.map((trade) => trade.date)).toEqual(['2020-01-09']);
+  });
+
+  it('refuses invalid ranges, cash and band', () => {
+    const data = dataset({ SPY: [flat('100'), flat('100')] });
+    const strategy = holdStrategy('SPY');
+    expect(() => runEngine(options(data, strategy, { fromIndex: 1, toIndex: 0 }))).toThrow(
+      expect.objectContaining({ category: 'range' }) as Error,
+    );
+    expect(() => runEngine(options(data, strategy, { toIndex: 2 }))).toThrow(
+      expect.objectContaining({ category: 'range' }) as Error,
+    );
+    expect(() => runEngine(options(data, strategy, { initialCash: d('10.001') }))).toThrow(
+      expect.objectContaining({ category: 'cash' }) as Error,
+    );
+    expect(() => runEngine(options(data, strategy, { limitBandBps: d('-1') }))).toThrow(
+      expect.objectContaining({ category: 'band' }) as Error,
+    );
+  });
+
+  it('refuses a strategy that returns invalid targets or throws', () => {
+    const data = dataset({ SPY: [flat('100'), flat('100')] });
+    expect(() => runEngine(options(data, scripted({ 0: { SPY: '2' } })))).toThrow(
+      expect.objectContaining({ category: 'strategy' }) as Error,
+    );
+    const throwing: Strategy = {
+      id: 'X',
+      version: '1',
+      parameters: {},
+      decide: () => {
+        throw new Error('boom');
+      },
+    };
+    expect(() => runEngine(options(data, throwing))).toThrow(
+      expect.objectContaining({ category: 'strategy' }) as Error,
+    );
+  });
+});
+
+describe('metrics (known answers computed independently)', () => {
+  it('computes returns, CAGR, volatility, Sharpe and drawdown exactly', () => {
+    const marks = ['100.00', '110.00', '99.00', '121.00'].map((equity, index) => ({
+      date: `2020-01-0${String(index + 6)}`,
+      cash: equity,
+      positionsValue: '0.00',
+      equity,
+    }));
+    const metrics = computeMetrics(marks, []);
+    expect(metrics).toEqual({
+      startEquity: '100.00',
+      endEquity: '121.00',
+      days: '4',
+      totalReturn: '0.210000',
+      annualizedReturn: '8994376.403477',
+      annualizedVolatility: '2.582276',
+      sharpe: '7.228766',
+      maxDrawdown: '0.100000',
+      maxDrawdownPeakDate: '2020-01-07',
+      maxDrawdownTroughDate: '2020-01-08',
+      trades: '0',
+      turnover: '0.000000',
+      totalFees: '0.00',
+      totalSlippage: '0.00',
+      averageExposure: '0.000000',
+    });
+  });
+
+  it('reports no volatility or Sharpe for a flat or too-short series', () => {
+    const flatMarks = ['100.00', '100.00', '100.00'].map((equity, index) => ({
+      date: `2020-01-0${String(index + 6)}`,
+      cash: equity,
+      positionsValue: '0.00',
+      equity,
+    }));
+    const metrics = computeMetrics(flatMarks, []);
+    expect(metrics.annualizedVolatility).toBe('0.000000');
+    expect(metrics.sharpe).toBeNull();
+    expect(metrics.annualizedReturn).toBe('0.000000');
+    expect(computeMetrics(flatMarks.slice(0, 1), []).annualizedReturn).toBeNull();
+  });
+});

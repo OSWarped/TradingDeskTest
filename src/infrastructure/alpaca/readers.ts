@@ -134,6 +134,7 @@ const barsRequest = z
     end: barTimestamp,
     limit: z.number().int().min(1).max(500),
     pageToken: pageToken.optional(),
+    adjustment: z.enum(['raw', 'all']).optional(),
   })
   .refine(({ start, end }) => compareBarTimes(start, end) <= 0);
 const provider = 'alpaca';
@@ -198,7 +199,15 @@ export function createMarketDataReader(transport: AlpacaTransport): MarketDataRe
     async getHistoricalBars(request: HistoricalBarsRequest, signal) {
       const parsed = barsRequest.safeParse(request);
       if (!parsed.success) throw new AlpacaError('request_rejected');
-      const { symbol: ticker, timeframe, start, end, limit, pageToken: token } = parsed.data;
+      const {
+        symbol: ticker,
+        timeframe,
+        start,
+        end,
+        limit,
+        pageToken: token,
+        adjustment,
+      } = parsed.data;
       const query = new URLSearchParams({
         symbols: ticker,
         timeframe,
@@ -207,6 +216,7 @@ export function createMarketDataReader(transport: AlpacaTransport): MarketDataRe
         limit: String(limit),
       });
       if (token) query.set('page_token', token);
+      if (adjustment) query.set('adjustment', adjustment);
       const result = await transport.read(
         { operation: 'bars', query },
         z

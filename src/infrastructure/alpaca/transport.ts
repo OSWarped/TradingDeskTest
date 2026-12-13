@@ -57,14 +57,17 @@ function endpointUrl(endpoint: Endpoint): URL {
     }
     case 'bars': {
       const url = new URL('/v2/stocks/bars', data);
-      const allowed = ['symbols', 'timeframe', 'start', 'end', 'limit', 'page_token'];
+      const allowed = ['symbols', 'timeframe', 'start', 'end', 'limit', 'page_token', 'adjustment'];
       for (const [key, value] of endpoint.query) {
         if (!allowed.includes(key) || url.searchParams.has(key))
+          throw new AlpacaError('unsupported_endpoint');
+        // M05 (A2): only the reviewed adjustment values; anything else is refused.
+        if (key === 'adjustment' && value !== 'raw' && value !== 'all')
           throw new AlpacaError('unsupported_endpoint');
         url.searchParams.set(key, value);
       }
       url.searchParams.set('feed', 'iex');
-      url.searchParams.set('adjustment', 'raw');
+      if (!url.searchParams.has('adjustment')) url.searchParams.set('adjustment', 'raw');
       url.searchParams.set('sort', 'asc');
       return url;
     }
