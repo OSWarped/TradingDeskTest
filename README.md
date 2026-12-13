@@ -62,7 +62,7 @@ For continuous operation, run `npm.cmd run build` and `node --env-file-if-exists
 
 ## Risk management (Milestone 04)
 
-Milestone 04 adds a deterministic, fail-closed risk decision component. It is implemented and awaiting independent review. It evaluates a proposal against account, position, open-order, market-data and clock snapshots, and it records every decision before returning it. It places no orders, and an approval authorizes nothing. The normal startup does not start it. See the [Milestone 04 record](docs/milestones/M04-RISK-MANAGEMENT.md).
+Milestone 04 adds a deterministic, fail-closed risk decision component. It is implemented, independently reviewed and owner-accepted with open findings; the acceptance takes effect on M02 approval. It evaluates a proposal against account, position, open-order, market-data and clock snapshots, and it records every decision before returning it. It places no orders, and an approval authorizes nothing. The normal startup does not start it. See the [Milestone 04 record](docs/milestones/M04-RISK-MANAGEMENT.md).
 
 Every risk setting is required and has no default:
 

@@ -1,11 +1,12 @@
 # Milestone 04 — Deterministic risk management
 
-**Status: IMPLEMENTED, AWAITING INDEPENDENT REVIEW.**
+**Status: OWNER-ACCEPTED 2026-12-12, WITH OPEN FINDINGS. Effective on M02 approval.**
 
 - **Authorization:** the owner (OSWarped), 2026-12-12.
 - **Branch:** `feature/m04-risk-management`, from `a37adb8`, in parallel with Milestone 02.
 - **Merge and acceptance:** M04 cannot be merged or accepted before M02 approval.
-- **Not approval:** this record is not owner approval and not independent review.
+- **Independent review:** `M04_ACCEPTANCE_RECOMMENDED_WITH_NON_BLOCKING_FINDINGS` at `2f25b09`. See [Independent review and owner acceptance](#independent-review-and-owner-acceptance).
+- **Owner acceptance:** recorded 2026-12-12 at the owner's direction. Under selection (a), the acceptance takes effect and merge is allowed only after M02 approval.
 
 ## Scope delivered
 
@@ -65,7 +66,7 @@ The limits are supplied through the required `RISK_*` environment keys listed in
 
 ## Owner-confirmed interpretations
 
-Each item below was implemented in the more restrictive direction. The owner confirmed all seven as implemented on 2026-12-12, together with the `risk:control` npm script added to `package.json` for the owner command. Item 7 still needs confirmation in a real trading session. If Alpaca does not roll `last_equity`, the halt stays active, which fails closed. This confirmation is not M04 acceptance. M04 acceptance follows independent review.
+Each item below was implemented in the more restrictive direction. The owner confirmed all seven as implemented on 2026-12-12, together with the `risk:control` npm script added to `package.json` for the owner command. Item 7 still needs confirmation in a real trading session. If Alpaca does not roll `last_equity`, the halt stays active, which fails closed. This confirmation is not M04 acceptance. M04 acceptance is recorded separately below.
 
 1. **Re-arm resets the peak.** Arming and re-arming both clear the recorded peak, so the next fresh equity becomes the new peak. Without this reset, re-arming after a 15% drawdown would latch again on the next evaluation. The authorization defines the first arm only.
 2. **Open-order staleness.** Open orders use the account window (60 s). The authorization gives windows for market data, account and positions, and clock, but none for open orders.
@@ -101,3 +102,17 @@ All tests use synthetic data, injected time and temporary directories. None uses
 - **Live account snapshots are not integrated.** No consumer assembles real snapshots yet, and `main.ts` does not start the service.
 - **Real-session behavior is unverified** for the market-hours, staleness and `last_equity` rules.
 - **Only one fractional-share setting is exercised.** Fractional shares are fixed off by owner selection (e). The alternative setting is not selectable and is not tested.
+
+## Independent review and owner acceptance
+
+An independent, read-only review of `2f25b09` returned `M04_ACCEPTANCE_RECOMMENDED_WITH_NON_BLOCKING_FINDINGS`. It reproduced the gate on installed Node v24.14.0 (482 passed / 100 skipped) and confirmed that all 215 new tests run. All eight checklist items passed. It found no defect in the money arithmetic, the rules, decision recording or owner control.
+
+On 2026-12-12 the owner accepted M04 with the findings below recorded as open. Under owner selection (a), this acceptance takes effect, and the branch may be merged, only after M02 approval. The two non-blocking findings and the three observations are assigned to the targeted remediation M04-R1, which needs its own owner authorization. M04R-01 and M04R-02 must be closed before M06 enables paper order execution.
+
+| ID      | Kind         | Finding                                                                                                                                                                                                                                                                                                                                                                               |
+| ------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M04R-01 | Non-blocking | The `RISK_DECISION_DB_PATH` check accepts Windows path forms that still resolve inside the operational data roots: `\\?\` and `\\.\` device prefixes, and path segments ending in a dot or space (for example `C:\TradingDesk\Data.\x.db`). The same gap affects the `MARKET_DB_PATH` comparison. Only owner configuration reaches it. ADR 0016 overstates the guarantee until fixed. |
+| M04R-02 | Non-blocking | A forward wall-clock jump makes retention pruning permanently delete records that are still within 365 days, because the prune horizon only moves forward. Approvals, the kill switch and rate limits are unaffected.                                                                                                                                                                 |
+| M04R-03 | Observation  | Lowering `RISK_DECISION_DB_MAX_MIB` on an existing database is silently capped at the current file size.                                                                                                                                                                                                                                                                              |
+| M04R-04 | Observation  | `risk:control` takes the next token after a flag as its value, so `--reason --confirm` sets the reason to `--confirm`.                                                                                                                                                                                                                                                                |
+| M04R-05 | Observation  | Lock contention between `risk:control` and the running service leaves the service degraded, refusing every proposal, until restart. This fails closed.                                                                                                                                                                                                                                |

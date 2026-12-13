@@ -1,6 +1,6 @@
 # ADR 0014: Lossless decimal money
 
-- Status: Proposed (M04, awaiting independent review)
+- Status: Accepted (M04 owner acceptance 2026-12-12, effective on M02 approval)
 - Date: 2026-12-12
 
 ## Decision

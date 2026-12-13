@@ -1,6 +1,6 @@
 # ADR 0016: Risk decision persistence
 
-- Status: Proposed (M04, awaiting independent review)
+- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval; M04R-01 and M04R-02 open)
 - Date: 2026-12-12
 
 ## Decision
@@ -8,9 +8,9 @@
 Persist risk decisions in a separate SQLite database (M04 owner selection (k)). It is opened by `src/infrastructure/risk/sqlite-decision-store.ts` with `node:sqlite`.
 
 - **Durability:** journal mode `DELETE`, `synchronous=FULL`, `trusted_schema=OFF`. There is no WAL. The store is unrelated to the monitor database and to the paused ADR 0010 storage track. It refuses a path with `-wal` or `-shm` sidecars and any path that is not a regular file.
-- **Location.** The required key `RISK_DECISION_DB_PATH` names a `.db` file. Its real path (after resolving junctions) must lie outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data` and must differ from `MARKET_DB_PATH`. Tests use temporary directories only.
+- **Location.** The required key `RISK_DECISION_DB_PATH` names a `.db` file. Its real path (after resolving junctions) must lie outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data` and must differ from `MARKET_DB_PATH`. Tests use temporary directories only. Open finding M04R-01: the check does not yet refuse `\\?\` or `\\.\` device prefixes or path segments ending in a dot or space, which can still resolve inside those roots.
 - **Budget.** `RISK_DECISION_DB_MAX_MIB` (64) is enforced with `max_page_count`. When the budget would be exceeded the insert fails, the service returns `REJECTED`/`DECISION_NOT_RECORDED`, and the service becomes degraded.
-- **Retention.** Decisions older than `RISK_DECISION_RETENTION_DAYS` (365) are deleted in batches of at most 500 before each evaluation. A write transaction happens only when something has expired. The recorded horizon only moves forward.
+- **Retention.** Decisions older than `RISK_DECISION_RETENTION_DAYS` (365) are deleted in batches of at most 500 before each evaluation. A write transaction happens only when something has expired. The recorded horizon only moves forward. Open finding M04R-02: a forward wall-clock jump therefore deletes records that are still inside the retention window.
 - **Append-only, enforced by triggers:**
   - decisions cannot be updated, and can be deleted only below the recorded horizon;
   - owner actions cannot be updated or deleted;

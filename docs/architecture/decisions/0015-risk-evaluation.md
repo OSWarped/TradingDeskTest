@@ -1,6 +1,6 @@
 # ADR 0015: Deterministic fail-closed risk evaluation
 
-- Status: Proposed (M04, awaiting independent review)
+- Status: Accepted (M04 owner acceptance 2026-12-12, effective on M02 approval)
 - Date: 2026-12-12
 
 ## Decision
@@ -74,4 +74,4 @@ The rules are the owner-confirmed M04 baseline with the owner's limits (authoriz
 
 ## Consequences
 
-`APPROVED` is not authorization to trade. M04 creates no `ExecutionRequest` and places no orders (M06). No rule or limit can be changed by proposal content. DI-08 is implemented but awaits independent verification. DI-07 provenance is only partly in place: the decision record carries strategy, initiating event, correlation and proposal, but the chain from monitoring through a strategy belongs to M05/M06.
+`APPROVED` is not authorization to trade. M04 creates no `ExecutionRequest` and places no orders (M06). No rule or limit can be changed by proposal content. DI-08 is implemented, independently reviewed and owner-accepted; it counts as satisfied once M02 is approved and M04 merges. DI-07 provenance is only partly in place: the decision record carries strategy, initiating event, correlation and proposal, but the chain from monitoring through a strategy belongs to M05/M06.
