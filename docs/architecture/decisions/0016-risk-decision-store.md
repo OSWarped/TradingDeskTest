@@ -1,6 +1,6 @@
 # ADR 0016: Risk decision persistence
 
-- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) addresses M04R-01 to M04R-05; the fixes await owner verification.
+- Status: Accepted with open findings (M04 owner acceptance 2026-12-12, effective on M02 approval). M04-R1 (2026-12-12) closed M04R-01 to M04R-05 after independent verification. Open findings M04R1R-01 to M04R1R-03 (assigned to M04-R2): the trusted instant can run ahead of corroborated time by up to the clock staleness window, the resolved real path is not re-checked for network forms, and junction resolution is untested.
 - Date: 2026-12-12
 
 ## Decision

@@ -7,7 +7,7 @@
 - **Merge and acceptance:** M04 cannot be merged or accepted before M02 approval.
 - **Independent review:** `M04_ACCEPTANCE_RECOMMENDED_WITH_NON_BLOCKING_FINDINGS` at `2f25b09`. See [Independent review and owner acceptance](#independent-review-and-owner-acceptance).
 - **Owner acceptance:** recorded 2026-12-12 at the owner's direction. Under selection (a), the acceptance takes effect and merge is allowed only after M02 approval.
-- **M04-R1 remediation:** authorized by the owner 2026-12-12. All five review findings are `FIXED_AWAITING_VERIFICATION (M04-R1)`. See [M04-R1 remediation](#m04-r1-remediation).
+- **M04-R1 remediation:** authorized by the owner 2026-12-12. All five review findings were independently verified and closed on 2026-12-12 (`b8c2d3e`). Three new non-blocking findings (M04R1R-01 to M04R1R-03) are open and assigned to M04-R2. See [M04-R1 remediation](#m04-r1-remediation).
 
 ## Scope delivered
 
@@ -122,13 +122,13 @@ On 2026-12-12 the owner accepted M04 with the findings below recorded as open. U
 
 The owner authorized M04-R1 on 2026-12-12 with these selections: all three observations included, path refusals P1 and P2, retention approach R1, schema option M1, contention option L1 with a 2000 ms owner wait, and git scope G1. The baseline was `fab81a7` (482 passed / 100 skipped). No risk rule, limit, reason code, rounding policy, contract semantics or owner selection changed. The evaluator, money code and domain contracts are untouched.
 
-| ID      | Status                                 | Fix                                                                                                                                                                                                                                                                               |
-| ------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M04R-01 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | `risk-config.ts` refuses device and namespace prefixes, UNC paths, segments ending in a dot or space, alternate data streams (P1) and reserved device names (P2). The roots and `MARKET_DB_PATH` comparisons strip trailing dots and spaces as Win32 does. ADR 0016 is corrected. |
-| M04R-02 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Retention is measured from a trusted instant that advances only on evaluations corroborated by the market clock input (R1). The review's clock-jump scenario keeps the record. Schema `m04-risk-decisions-v2`; v1 files are refused unmodified (M1).                              |
-| M04R-03 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Opening reads back `max_page_count` and refuses (category `budget`) a database already larger than the configured budget.                                                                                                                                                         |
-| M04R-04 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | `risk:control` refuses missing, empty or `--` values, repeated flags, unknown flags and stray arguments, as usage errors that open nothing.                                                                                                                                       |
-| M04R-05 | `FIXED_AWAITING_VERIFICATION (M04-R1)` | Contention refuses only the current proposal and does not degrade the service (L1). Other store failures stay sticky. The owner command waits up to 2000 ms, then exits 1.                                                                                                        |
+| ID      | Status                      | Fix                                                                                                                                                                                                                                                                               |
+| ------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M04R-01 | `CLOSED (M04-R1, verified)` | `risk-config.ts` refuses device and namespace prefixes, UNC paths, segments ending in a dot or space, alternate data streams (P1) and reserved device names (P2). The roots and `MARKET_DB_PATH` comparisons strip trailing dots and spaces as Win32 does. ADR 0016 is corrected. |
+| M04R-02 | `CLOSED (M04-R1, verified)` | Retention is measured from a trusted instant that advances only on evaluations corroborated by the market clock input (R1). The review's clock-jump scenario keeps the record. Schema `m04-risk-decisions-v2`; v1 files are refused unmodified (M1).                              |
+| M04R-03 | `CLOSED (M04-R1, verified)` | Opening reads back `max_page_count` and refuses (category `budget`) a database already larger than the configured budget.                                                                                                                                                         |
+| M04R-04 | `CLOSED (M04-R1, verified)` | `risk:control` refuses missing, empty or `--` values, repeated flags, unknown flags and stray arguments, as usage errors that open nothing.                                                                                                                                       |
+| M04R-05 | `CLOSED (M04-R1, verified)` | Contention refuses only the current proposal and does not degrade the service (L1). Other store failures stay sticky. The owner command waits up to 2000 ms, then exits 1.                                                                                                        |
 
 **Interpretations recorded for the owner:**
 
@@ -139,4 +139,14 @@ The owner authorized M04-R1 on 2026-12-12 with these selections: all three obser
 
 **Owner decision (2026-12-12):** the owner accepted all four interpretations. A backward clock jump is recorded as a known limitation: a decision stamped in the past can be pruned early. Such a decision fails the clock check, so it is always a refusal. An independent review of `b8c2d3e` was started the same day.
 
-These fixes await independent verification. Closing the findings, and any merge (which also requires M02 approval), belong to the owner.
+**Independent verification (2026-12-12):** an independent, read-only review of `294f506` (fixes in `b8c2d3e`) returned `M04R1_VERIFIED_WITH_NON_BLOCKING_FINDINGS`. It reproduced the gate on Node v24.14.0 (543 passed / 100 skipped, no new skips), confirmed the change stayed within the authorized files, and could not bypass any of the five fixes. On the owner's direction, M04R-01 to M04R-05 are closed. Merge still requires M02 approval.
+
+**Open findings from the M04-R1 review,** assigned to the targeted remediation M04-R2, which needs its own owner authorization and must be closed before M06:
+
+| ID        | Severity      | Finding                                                                                                                                                                                                                                                         |
+| --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M04R1R-01 | Low           | The trusted instant advances to the host time, not the corroborated clock time (`src/app/risk-management.ts`). A host clock running ahead within the clock staleness window can prune a record up to `clockMaxAgeSeconds` early. The error does not accumulate. |
+| M04R1R-02 | Low           | The resolved real path is not re-checked for network or device forms (`src/config/risk-config.ts`). A mapped drive or link that resolves to a UNC path into an operational root would pass. Only owner configuration reaches it. Found by code reading.         |
+| M04R1R-03 | Informational | Test gaps: no test of junction or link resolution in the location check, and no test that the owner port applies the 2000 ms busy wait.                                                                                                                         |
+
+ADR 0016 overstates two points until M04-R2: that a forward clock jump "deletes nothing" (true only beyond the staleness window, see M04R1R-01), and that every listed path form is tested (junction resolution is not).
