@@ -79,3 +79,10 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy C:\Users\blake\Tra
 ## M05-R1 remediation
 
 The owner authorized M05-R1 on 2026-12-13 with selections S1, R1, L1, P0, N1, 06a ACCEPT, 06b ACCEPT, C2, W1 and G1. Engine version `m05-engine-v2` reserves same-day sell costs, skips cost-negative sells that could make cash negative, retries rejected targets for at most 20 decision days, requires dataset hashes for runs, freezes strategy-visible data, and reports bounded CAGR as `n/a` when it cannot be computed. Weight fitting now scales proportionally, preserving the requested mix. Results and reports include requested and effective weights, policy caps, a policy-capped buy-and-hold comparison, late-starting IEX data findings and the accepted simulation semantics. M05-R1 remains subject to independent reverification; this record does not mark owner acceptance.
+
+**M05-R1 follow-up (2026-12-14, uncommitted pending owner approval).** After `2e92efd`, two gaps in the S1 sell guard were found and corrected within the M05-R1 cash invariant:
+
+- **Cumulative same-day sells.** Each sell was checked against the same starting cash, so two sells that were each affordable could together take cash below 0. The guard now accumulates the worst-case shortfalls of the sells already placed in the decision.
+- **Above-limit fills.** The worst case was taken at the limit, but a fill above the limit can credit one cent less (unchanged floored notional, slippage rounded up by a cent). With slippage above zero, the guard now subtracts one more cent.
+
+Regression tests cover both cases, plus a fixed-seed property test with fees, cheap sub-cent prices and repeated full exits. The engine version stays `m05-engine-v2`, because no results from `2e92efd` have been produced or accepted.

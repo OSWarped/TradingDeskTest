@@ -31,6 +31,7 @@ export const engineVersion = 'm05-engine-v2';
 const tenThousand = Decimal.parse('10000');
 const hundred = Decimal.parse('100');
 const zero = Decimal.zero();
+const oneCent = Decimal.parse('0.01');
 /** A target that has not settled after this many decision days is abandoned. */
 export const maxTargetDays = 20;
 const decisionOffsetMs = (9 * 60 + 30) * 60 * 1000;
@@ -175,6 +176,28 @@ export function worstCaseBuyCost(
   return cents(exact, 'CEILING')
     .add(exact.multiply(slippageBps).divide(tenThousand, 2, 'CEILING'))
     .add(fee);
+}
+
+/**
+ * A lower bound on the cash effect of a sell at `limit`, for any fill price at or
+ * above the limit (owner fill model F1 fills sells at max(open, limit)).
+ *
+ * The fill credits cents(price × quantity, FLOOR) − ceil(price × quantity × slippage)
+ * − fee. That is not monotone in the price to the cent: a higher price can leave the
+ * floored notional unchanged while the ceiled slippage rises by one cent. With
+ * slippage > 0 the bound therefore subtracts one more cent, which covers that case
+ * because the notional at a cent limit is a whole number of cents.
+ */
+export function worstCaseSellNet(
+  limit: Decimal,
+  quantity: Decimal,
+  slippageBps: Decimal,
+  fee: Decimal,
+): Decimal {
+  const exact = limit.multiply(quantity);
+  const slippage = exact.multiply(slippageBps).divide(tenThousand, 2, 'CEILING');
+  const margin = slippageBps.isPositive() ? oneCent : zero;
+  return cents(exact, 'FLOOR').subtract(slippage).subtract(fee).subtract(margin);
 }
 
 /**
@@ -480,11 +503,16 @@ export function runEngine(options: EngineOptions): EngineResult {
       placed.push(order);
     };
 
+    // Owner selection S1: skip a sell only if its worst-case cash effect could take
+    // cash below 0. Each sell may fill or expire independently, so the guard
+    // accumulates only the worst-case shortfalls (negative net effects) of the sells
+    // already placed today; positive proceeds are never counted, because a sell that
+    // fails to fill credits nothing.
+    let sellShortfall = zero;
     for (const order of sells) {
-      const exact = order.limitPrice.multiply(order.quantity);
-      const proceeds = cents(exact, 'FLOOR');
-      const costs = exact.multiply(slippageBps).divide(tenThousand, 2, 'CEILING').add(fee);
-      if (cash.add(proceeds).subtract(costs).isNegative()) {
+      const worst = worstCaseSellNet(order.limitPrice, order.quantity, slippageBps, fee);
+      const shortfall = worst.isNegative() ? worst : zero;
+      if (cash.add(sellShortfall).add(shortfall).isNegative()) {
         skippedCost = true;
         skippedCosts.push({
           date,
@@ -494,7 +522,11 @@ export function runEngine(options: EngineOptions): EngineResult {
           quantity: order.quantity.toString(),
           limitPrice: order.limitPrice.toString(),
         });
-      } else submit(order);
+      } else {
+        const before = placed.length;
+        submit(order);
+        if (placed.length > before) sellShortfall = sellShortfall.add(shortfall);
+      }
     }
 
     const equity = previousEquity;

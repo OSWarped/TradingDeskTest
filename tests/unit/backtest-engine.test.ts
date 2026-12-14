@@ -5,6 +5,7 @@ import {
   fitWeights,
   runEngine,
   worstCaseBuyCost,
+  worstCaseSellNet,
   type EngineOptions,
 } from '../../src/core/backtest/engine.js';
 import { computeMetrics } from '../../src/core/backtest/metrics.js';
@@ -164,6 +165,99 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
     for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
   });
 
+  it('accumulates same-day sell shortfalls so cash cannot go negative (handoff follow-up)', () => {
+    // Two cheap holdings whose fees exceed their proceeds. Each sell alone is
+    // affordable from the 1.00 cash left after the buys; both together are not.
+    const bars = Array.from({ length: 26 }, () => wide('0.10', '0.01'));
+    const result = runEngine(
+      options(
+        dataset({ AGG: bars, GLD: bars }),
+        scripted({ 0: { AGG: '0.04', GLD: '0.04' }, 2: {} }),
+        {
+          policy: policy({
+            feePerOrderUsd: '1.00',
+            slippageBps: '0',
+            cashReservePct: '0.000001',
+            maxPositionPct: '99',
+          }),
+          initialCash: d('3.20'),
+          limitBandBps: d('0'),
+        },
+      ),
+    );
+    expect(
+      result.trades.map((trade) => `${trade.side} ${trade.symbol} ${trade.cashAfter}`),
+    ).toEqual(['BUY AGG 2.10', 'BUY GLD 1.00', 'SELL AGG 0.10']);
+    // Only the safe prefix (AGG) is placed; GLD is skipped for cost on every decision day.
+    expect(result.skippedCosts.map((order) => order.symbol)).toEqual(Array(20).fill('GLD'));
+    expect(result.skippedCosts[0]?.date).toBe('2020-01-09');
+    expect(result.targets[1]).toMatchObject({ outcome: 'EXPIRED', settledOn: '2020-02-05' });
+    expect(result.finalHoldings).toEqual({ GLD: '1' });
+    for (const mark of result.marks) expect(d(mark.cash).isNegative()).toBe(false);
+    for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+  });
+
+  it('bounds a sell filled above its limit to within one cent of the limit result', () => {
+    // At limit 10.00 a one-share sell credits 10.00 − 0.01 slippage; at 10.009 the
+    // floored notional is still 10.00 but slippage rounds up to 0.02.
+    const fill = (price: Decimal, slippageBps: Decimal, fee: Decimal) => {
+      const exact = price.multiply(d('1'));
+      return exact
+        .divide(d('1'), 2, 'FLOOR')
+        .subtract(exact.multiply(slippageBps).divide(d('10000'), 2, 'CEILING'))
+        .subtract(fee);
+    };
+    expect(fill(d('10.009'), d('10'), d('0')).toString()).toBe('9.98');
+    expect(worstCaseSellNet(d('10.00'), d('1'), d('10'), d('0')).toString()).toBe('9.98');
+    expect(worstCaseSellNet(d('10.00'), d('1'), d('0'), d('1.00')).toString()).toBe('9.00');
+    // Exhaustive check above a range of cent limits and slippage values.
+    for (const limitCents of [1, 7, 99, 1000, 10001]) {
+      const limit = Decimal.of(BigInt(limitCents), 2);
+      for (const bps of ['0', '1', '10', '33.3', '9999']) {
+        const slippageBps = d(bps);
+        for (const quantity of ['1', '3', '250']) {
+          const q = d(quantity);
+          const bound = worstCaseSellNet(limit, q, slippageBps, d('0.25'));
+          for (let step = 0n; step <= 300n; step += 1n) {
+            const price = limit.add(Decimal.of(step, 4));
+            const exact = price.multiply(q);
+            const credit = exact
+              .divide(d('1'), 2, 'FLOOR')
+              .subtract(exact.multiply(slippageBps).divide(d('10000'), 2, 'CEILING'))
+              .subtract(d('0.25'));
+            expect(credit.compare(bound)).toBeGreaterThanOrEqual(0);
+          }
+        }
+      }
+    }
+  });
+
+  it('skips a sell whose above-limit fill could take cash one cent below zero', () => {
+    const data = dataset({
+      X: [
+        flat('10.00'),
+        { o: '10.00', h: '10.00', l: '9.99', c: '10.00' }, // buy fills at 10.00
+        flat('10.00'),
+        { o: '10.009', h: '10.02', l: '10.00', c: '10.01' }, // sell would fill at 10.009
+        flat('10.01'),
+      ],
+    });
+    const result = runEngine(
+      options(data, scripted({ 0: { X: '0.5' }, 2: {} }), {
+        policy: policy({ allowedSymbols: ['X'], feePerOrderUsd: '12.00', slippageBps: '10' }),
+        initialCash: d('24.02'),
+        limitBandBps: d('0'),
+        riskGate: false,
+        fitToPolicy: false,
+      }),
+    );
+    // 24.02 − 10.00 − 0.01 − 12.00 = 2.01. Selling at 10.009 would credit
+    // 10.00 − 0.02 − 12.00 = −2.02, leaving −0.01.
+    expect(result.trades.map((trade) => trade.cashAfter)).toEqual(['2.01']);
+    expect(result.skippedCosts.map((order) => order.date)).toEqual(['2020-01-09', '2020-01-10']);
+    for (const mark of result.marks) expect(d(mark.cash).isNegative()).toBe(false);
+  });
+
   it('fits weights to the position limit and the cash reserve', () => {
     const fitted = fitWeights(
       new Map([
@@ -305,6 +399,87 @@ describe('risk gate (M04 evaluator, in-memory state)', () => {
         for (const reason of rejection.reasons)
           expect(['INSUFFICIENT_CASH', 'CASH_RESERVE', 'POSITION_LIMIT']).not.toContain(reason);
     }
+  });
+});
+
+describe('cash invariant under same-day sells with fees (random property)', () => {
+  it('never lets cash go negative with fees, cheap symbols and repeated full exits', () => {
+    const random = prng(20261214);
+    const symbols = ['AGG', 'GLD', 'IWM', 'QQQ'];
+    let sameDaySells = 0;
+    let skipped = 0;
+    for (let trial = 0; trial < 40; trial++) {
+      const days = 40;
+      const series: Record<string, BarSpec[]> = {};
+      for (const symbol of symbols) {
+        // Cheap prices in ten-thousandths, so fills land on sub-cent prices.
+        let price = 500 + Math.floor(random() * 5000);
+        series[symbol] = [];
+        for (let day = 0; day < days; day++) {
+          price = Math.max(50, price + Math.floor((random() - 0.5) * price * 0.1));
+          const spread = 1 + Math.floor(random() * price * 0.03);
+          const open = price + Math.floor((random() - 0.5) * spread);
+          series[symbol].push({
+            o: Decimal.of(BigInt(Math.max(1, open)), 4).toString(),
+            h: Decimal.of(BigInt(Math.max(price, open) + spread), 4).toString(),
+            l: Decimal.of(BigInt(Math.max(1, Math.min(price, open) - spread)), 4).toString(),
+            c: Decimal.of(BigInt(price), 4).toString(),
+          });
+        }
+      }
+      // Alternate between buying a random mix and exiting everything, so several
+      // holdings are sold on the same decision day.
+      const plan: Record<number, Record<string, string>> = {};
+      for (let day = 0; day < days - 1; day += 2 + Math.floor(random() * 3)) {
+        if (random() < 0.5) {
+          plan[day] = {};
+          continue;
+        }
+        const weights: Record<string, string> = {};
+        let left = 900;
+        for (const symbol of symbols) {
+          const share = Math.floor(random() * left);
+          left -= share;
+          if (share > 0) weights[symbol] = Decimal.of(BigInt(share), 3).toString();
+        }
+        plan[day] = weights;
+      }
+      const fee = Decimal.of(BigInt(10 + Math.floor(random() * 190)), 2).toString();
+      const slippage = String(Math.floor(random() * 60));
+      const band = String(Math.floor(random() * 30));
+      const riskGate = random() < 0.7;
+      const result = runEngine(
+        options(dataset(series), scripted(plan), {
+          policy: policy({
+            feePerOrderUsd: fee,
+            slippageBps: slippage,
+            cashReservePct: '0.000001',
+            maxPositionPct: '99',
+            dailyLossPct: '99',
+            drawdownPct: '99',
+          }),
+          initialCash: d(centsToPrice(200 + Math.floor(random() * 3000))),
+          limitBandBps: d(band),
+          riskGate,
+          fitToPolicy: riskGate,
+        }),
+      );
+      for (const mark of result.marks) expect(d(mark.cash).isNegative()).toBe(false);
+      for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+      const sellsByDay = new Map<string, number>();
+      for (const trade of result.trades)
+        if (trade.side === 'SELL')
+          sellsByDay.set(trade.date, (sellsByDay.get(trade.date) ?? 0) + 1);
+      for (const count of sellsByDay.values()) if (count > 1) sameDaySells += 1;
+      skipped += result.skippedCosts.length;
+      for (const target of result.targets)
+        expect(['OPEN', 'COMPLETE', 'CONSTRAINED', 'EXPIRED', 'SUPERSEDED']).toContain(
+          target.outcome,
+        );
+    }
+    // The generator must actually exercise the paths under test.
+    expect(sameDaySells).toBeGreaterThan(0);
+    expect(skipped).toBeGreaterThan(0);
   });
 });
 
