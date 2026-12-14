@@ -1,9 +1,10 @@
 # Milestone 05 — Strategy development and backtesting
 
-**Status: M05-R1 IMPLEMENTED 2026-12-13 AND 2026-12-14, INDEPENDENTLY REVERIFIED THROUGH `e2aeff3` WITH NON-BLOCKING FINDINGS; AWAITING OWNER ACCEPTANCE.**
+**Status: OWNER-ACCEPTED 2026-12-14, WITH KNOWN LIMITATIONS. Independently reverified through `b9c61d7`.**
 
 - **Authorization:** signed by the owner (OSWarped) on 2026-12-13 (`M05-AUTHORIZATION.md`).
 - **Branch:** `feature/m05-backtesting`, from `50b1023` (`feature/m04-risk-management`), worked in a separate worktree. M02 and M04 are not merged, so this branch stacks on M04.
+- **Owner acceptance:** recorded 2026-12-14 at the owner's direction, at `b9c61d7`, with B9R-04 accepted as a known limitation. See [Owner acceptance](#owner-acceptance). Merging to `main` happens only at the owner's request, after M02 and M04.
 - **Claim:** the harness produces deterministic, reproducible results under stated assumptions. **No claim is made that any strategy is profitable.**
 
 ## Owner selections
@@ -78,7 +79,7 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy C:\Users\blake\Tra
 
 ## M05-R1 remediation
 
-The owner authorized M05-R1 on 2026-12-13 with selections S1, R1, L1, P0, N1, 06a ACCEPT, 06b ACCEPT, C2, W1 and G1. Engine version `m05-engine-v2` reserves same-day sell costs, skips cost-negative sells that could make cash negative, retries rejected targets for at most 20 decision days, requires dataset hashes for runs, freezes strategy-visible data, and reports bounded CAGR as `n/a` when it cannot be computed. Weight fitting now scales proportionally, preserving the requested mix. Results and reports include requested and effective weights, policy caps, a policy-capped buy-and-hold comparison, late-starting IEX data findings and the accepted simulation semantics. M05-R1 was independently reverified through `e2aeff3` (see below); this record does not mark owner acceptance.
+The owner authorized M05-R1 on 2026-12-13 with selections S1, R1, L1, P0, N1, 06a ACCEPT, 06b ACCEPT, C2, W1 and G1. Engine version `m05-engine-v2` reserves same-day sell costs, skips cost-negative sells that could make cash negative, retries rejected targets for at most 20 decision days, requires dataset hashes for runs, freezes strategy-visible data, and reports bounded CAGR as `n/a` when it cannot be computed. Weight fitting now scales proportionally, preserving the requested mix. Results and reports include requested and effective weights, policy caps, a policy-capped buy-and-hold comparison, late-starting IEX data findings and the accepted simulation semantics. M05-R1 was independently reverified through `b9c61d7`, and the owner accepted M05 on 2026-12-14 (see [Owner acceptance](#owner-acceptance)).
 
 **M05-R1 follow-up (2026-12-14), committed as `e7fb55f` with the owner's in-session approval, in addition to the single commit G1 allowed.** After `2e92efd`, two gaps in the S1 sell guard were found and corrected within the M05-R1 cash invariant:
 
@@ -91,7 +92,7 @@ Regression tests cover both cases, plus a fixed-seed property test with fees, ch
 
 **Independent reverification of `e7fb55f` (2026-12-14).** It returned `M05R1_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: every code fix works as authorized, and the gate passed with 693 passed / 100 skipped. The findings were mostly missing tests and documentation (M05R1R-01 to -04 and -06), plus one engine edge case (M05R1R-05). Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\M05-R1-INDEPENDENT-REVIEW.md`.
 
-**Second follow-up (2026-12-14, committed as `c489aad` with owner approval).**
+**Second follow-up (2026-12-14, committed as `c489aad` at the owner's request).**
 
 - **Tests (M05R1R-01).** Added the reproductions the authorization required:
   - the daily-loss-halt retry (M05R-02);
@@ -115,12 +116,12 @@ Regression tests cover both cases, plus a fixed-seed property test with fees, ch
 
 **Independent reverification of `c489aad` (2026-12-14).** It returned `C489AAD_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: M05R1R-01 to -06 are closed, and the gate passed with 702 passed / 100 skipped. Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\C489AAD-INDEPENDENT-REVIEW.md`.
 
-**Third follow-up (2026-12-14, committed as `e2aeff3` with owner approval).**
+**Third follow-up (2026-12-14, committed as `e2aeff3` at the owner's request).**
 
-- **Zero-limit sizing (C489R-06).** At target issue, a symbol whose limit rounds to 0.00 kept its current holding, so a request to reduce, but not exit, a sub-cent holding was dropped without a record. It is now sized at 0.01, the smallest usable price, which asks for no more shares than the weight allows at the issue-day price. Execution keeps treating the symbol as unpriced until its limit is usable, and the target expires after 20 decision days if it never is. The engine version stays `m05-engine-v2`, because no results have been produced or accepted.
+- **Zero-limit sizing (C489R-06).** At target issue, a symbol whose limit rounds to 0.00 kept its current holding, so a request to reduce, but not exit, a sub-cent holding was dropped without a record. It is now sized at 0.01, the smallest usable price, which asks for no more shares than the weight allows at the issue-day price. Execution keeps treating the symbol as unpriced until its limit is usable, and the target expires after 20 decision days if it never is. _Superseded by the final cleanup below: the symbol is now sized at its close (E2AR-01)._ The engine version stays `m05-engine-v2`, because no results have been produced or accepted.
 - **Tests.** A regression test reduces a holding requested at a 0.004 close once the price recovers; it fails on `c489aad`. The CAGR report test now checks the Annualized cell of the benchmark row, not any `n/a` in the report (C489R-04).
 - **Wording.** Records and comments now say a limit "rounds to 0.00" instead of "a close below half a cent" (C489R-03). This entry, ADR 0017's status and ARCHITECTURE were updated (C489R-01, -02, -08).
-- **Owner confirmations (C489R-07).** Pending the owner's confirmation in this record. They cover the three commits beyond G1's single commit (`e7fb55f`, `c489aad` and `e2aeff3`), each requested in session, and ending the W1 quiet window early on 2026-12-14 after the owner reported the IEX check complete.
+- **Owner confirmations (C489R-07).** Confirmed by the owner on 2026-12-14; see [Owner acceptance](#owner-acceptance).
 
 **Independent reverification of `e2aeff3` (2026-12-14).** It returned `E2AEFF3_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: C489R-01 to -04, -06 and -08 are closed, C489R-07 awaits the owner, and the gate passed with 703 passed / 100 skipped. A 10,000-run fuzz found no exceptions, negative cash or orders at a 0.00 limit. Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\E2AEFF3-INDEPENDENT-REVIEW.md`.
 
@@ -128,4 +129,17 @@ Regression tests cover both cases, plus a fixed-seed property test with fees, ch
 
 - **Sizing at the close (E2AR-01).** Sizing a 0.00-limit symbol at 0.01 under-sized every positive weight by close / 0.01, so re-issuing the same weight forced a partial sale. The symbol is now sized at its close, which the dataset guarantees is positive. A regression test keeps 897 of 900 shares where 0.01 sizing asked for 358; it fails on `e2aeff3`.
 - **Test (E2AR-03).** The 0.00-limit sizing test asserts the target stays `OPEN` with no settlement date.
-- **Status wording (E2AR-02).** README, ROADMAP, ARCHITECTURE, ADR 0017 and this record now say M05 was independently reverified through `e2aeff3` and awaits owner acceptance.
+- **Status wording (E2AR-02).** README, ROADMAP, ARCHITECTURE, ADR 0017 and this record were aligned on one status line, since updated to owner acceptance.
+
+**Independent reverification of `b9c61d7` (2026-12-14).** It returned `B9C61D7_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: E2AR-01 to -03 are closed and the gate passed with 704 passed / 100 skipped. A 10,000-run fuzz, with a 4,000-run control on the `e2aeff3` engine, found no exceptions, negative cash or orders at a 0.00 limit. Gated and ungated S-HOLD differ only where the daily-loss halt or drawdown kill switch rejects orders, the class already known before this change. Findings B9R-01 to -03 (documentation) are resolved in this record; B9R-04 is accepted below. Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\B9C61D7-INDEPENDENT-REVIEW.md`.
+
+## Owner acceptance
+
+On 2026-12-14 the owner accepted M05 at `b9c61d7` and confirmed C489R-07:
+
+- **Extra commits.** The owner approved the four commits beyond G1's single commit: `e7fb55f`, `c489aad`, `e2aeff3` and `b9c61d7`.
+- **W1 window.** The owner ended the 14:30–21:00 UTC quiet window early on 2026-12-14 by reporting the IEX check complete and directing the checks to run ("the IEX check is done, run the checks now").
+- **Known limitation (B9R-04).** Sizing uses the cent-rounded limit, so for closes below about 0.10 it can differ noticeably from the close (for example, a 0.006 close sizes 537 shares of a holding the same weight would keep at 900), and sizing jumps between a 0.005 and a 0.0051 close. This does not affect the owner's universe (SPY, QQQ, IWM, AGG, GLD).
+- **Earlier items.** The simulation semantics the owner accepted on 2026-12-13 (06a, 06b) and the documented IEX data-history limitation (M05R-03, flagged under L1) stand.
+
+The acceptance makes no claim that any strategy is profitable. M05 places no orders; paper trading is M06.

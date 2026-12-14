@@ -1,6 +1,6 @@
 # ADR 0017: Daily-bar backtesting engine
 
-- Status: Proposed (M05-R1 implemented 2026-12-13; independently reverified through `e2aeff3` on 2026-12-14; awaiting owner acceptance)
+- Status: Accepted (M05 owner acceptance 2026-12-14 at `b9c61d7`)
 - Date: 2026-12-13
 
 ## Context
