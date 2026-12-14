@@ -62,7 +62,7 @@ For continuous operation, run `npm.cmd run build` and `node --env-file-if-exists
 
 ## Risk management (Milestone 04)
 
-Milestone 04 adds a deterministic, fail-closed risk decision component. It is implemented, independently reviewed and owner-accepted with open findings; the acceptance takes effect on M02 approval. It evaluates a proposal against account, position, open-order, market-data and clock snapshots, and it records every decision before returning it. It places no orders, and an approval authorizes nothing. The normal startup does not start it. See the [Milestone 04 record](docs/milestones/M04-RISK-MANAGEMENT.md).
+Milestone 04 adds a deterministic, fail-closed risk decision component. It is implemented, independently reviewed and owner-accepted with open findings; the acceptance took effect with M02 approval on 2026-12-13. It evaluates a proposal against account, position, open-order, market-data and clock snapshots, and it records every decision before returning it. It places no orders, and an approval authorizes nothing. The normal startup does not start it. See the [Milestone 04 record](docs/milestones/M04-RISK-MANAGEMENT.md).
 
 Every risk setting is required and has no default:
 
@@ -81,3 +81,14 @@ The component starts unarmed and refuses every proposal until the owner arms it.
 npm.cmd run risk:control -- status
 npm.cmd run risk:control -- arm --actor <owner> --reason "<why>" --confirm
 ```
+
+## Backtesting (Milestone 05)
+
+Milestone 05 adds reproducible daily-bar backtests. It was independently reverified through `b9c61d7` and accepted by the owner on 2026-12-14. A backtest replays historical bars, sends every simulated order through the M04 risk rules, and compares the strategy with buy-and-hold SPY and with holding cash. It places no orders. Results are hypotheses about the past, not evidence of future profitability. See the [Milestone 05 record](docs/milestones/M05-BACKTESTING.md) and [ADR 0017](docs/architecture/decisions/0017-backtesting-engine.md).
+
+```sh
+npm.cmd run backtest:fetch -- --out <dataset directory>
+npm.cmd run backtest:run -- --dataset <dataset file> --policy <policy file> --strategy S-TREND --out <results directory>
+```
+
+`backtest:fetch` reads split- and dividend-adjusted daily IEX bars through the existing Alpaca market-data settings and writes a hashed dataset file. `backtest:run` needs no network or credentials. Datasets, policies and results must be local paths outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data`; keep them out of the repository, which never commits them. Development runs exclude the dataset's holdout period; a holdout run needs `--holdout`.
