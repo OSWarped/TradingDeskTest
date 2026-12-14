@@ -684,11 +684,11 @@ export function runEngine(options: EngineOptions): EngineResult {
       const close = lastClose(symbol, index);
       if (!close) continue;
       // A limit that rounds to 0.00 cannot size a position (M05R1R-05). Size it at
-      // the smallest usable price, 0.01, which asks for no more shares than the
-      // weight allows at this close. Execution treats the symbol as unpriced until
-      // its limit is usable again, and the target expires if it never is (C489R-06).
+      // the close itself, which the dataset guarantees is positive (E2AR-01).
+      // Execution treats the symbol as unpriced until its limit is usable again,
+      // and the target expires if it never is (C489R-06).
       const limit = buyLimit(close);
-      const sizingPrice = limit.isPositive() ? limit : oneCent;
+      const sizingPrice = limit.isPositive() ? limit : close;
       shares.set(symbol, equity.multiply(weight).divide(sizingPrice, 0, 'FLOOR'));
     }
     const previous: PendingTarget | null = pending;

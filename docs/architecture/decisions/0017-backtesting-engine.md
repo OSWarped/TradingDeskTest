@@ -1,6 +1,6 @@
 # ADR 0017: Daily-bar backtesting engine
 
-- Status: Proposed (M05-R1 implemented 2026-12-13 and independently reverified 2026-12-14; awaiting owner acceptance)
+- Status: Proposed (M05-R1 implemented 2026-12-13; independently reverified through `e2aeff3` on 2026-12-14; awaiting owner acceptance)
 - Date: 2026-12-13
 
 ## Context
@@ -37,7 +37,7 @@ The engine is `src/core/backtest/engine.ts`. For calendar day _d_:
    - sells first, then buys;
    - buys are capped by whole-share affordability against `cash − open-buy reservations − worst-case fees and slippage of the sells placed that day − reserve` (sell proceeds are never counted), using exactly the evaluator's rounding (notional and slippage rounded up to cents, plus the fee, compared with cash rounded down);
    - buys are also capped by the position limit when the run is fitted to the policy;
-   - limits are _d−1_'s close × (1 ± `limitBandBps`), rounded HALF_EVEN to cents. A limit that rounds to 0.00 (a close up to about half a cent, depending on the band) is not a usable price: the symbol is treated as unpriced for the day, and at target issue its shares are sized at 0.01, the smallest usable price.
+   - limits are _d−1_'s close × (1 ± `limitBandBps`), rounded HALF_EVEN to cents. A limit that rounds to 0.00 (a close up to about half a cent, depending on the band) is not a usable price: the symbol is treated as unpriced for the day, and at target issue its shares are sized at the close itself, which the dataset guarantees is positive.
 2. **Risk.** Each order becomes a `TradeProposalV2` (LIMIT/DAY, attributed to the strategy, the target and the bar) and is evaluated with the pure M04 `evaluateRisk`. Rejections are recorded with their reason codes. Earlier approvals in the same decision are passed as open orders.
 3. **Fill** under owner selection F1, against bar _d_:
    - a buy fills only if _low < limit_, at min(open, limit);
