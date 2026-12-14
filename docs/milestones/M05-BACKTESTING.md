@@ -1,6 +1,6 @@
 # Milestone 05 — Strategy development and backtesting
 
-**Status: M05-R1 IMPLEMENTED 2026-12-13, AWAITING INDEPENDENT REVERIFICATION AND OWNER ACCEPTANCE.**
+**Status: M05-R1 IMPLEMENTED 2026-12-13 AND 2026-12-14, INDEPENDENTLY REVERIFIED WITH NON-BLOCKING FINDINGS; FOLLOW-UP AWAITING VERIFICATION AND OWNER ACCEPTANCE.**
 
 - **Authorization:** signed by the owner (OSWarped) on 2026-12-13 (`M05-AUTHORIZATION.md`).
 - **Branch:** `feature/m05-backtesting`, from `50b1023` (`feature/m04-risk-management`), worked in a separate worktree. M02 and M04 are not merged, so this branch stacks on M04.
@@ -53,7 +53,7 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy C:\Users\blake\Tra
 
 1. **Self-check.** The authorization says S-HOLD "must match the benchmark exactly". Every valid M04 policy has a position cap below 100% and a reserve above 0%, so a risk-gated S-HOLD cannot equal an uncapped buy-and-hold. The self-check therefore compares S-HOLD through the risk gate with the same policy-fitted target without the gate. That proves the gate approves exactly what the engine sizes. The uncapped benchmark is reported separately. See ADR 0017.
 2. **Policy file format (R1).** M04 reads its limits from environment variables, not a file. The backtest policy file is a JSON object with the same field names, validated by the same `validatePolicy`.
-3. **Simulated ages.** The evaluator's data-age and clock-age rules are satisfied by construction: every simulated input is stamped at the decision instant. The daily-loss halt compares the last two closes. See ADR 0017, "Simulated risk inputs".
+3. **Simulated ages.** Every simulated input is stamped at the decision instant, so the data-age, account-age, clock-age and market-closed rules always pass; no result can contain `STALE_*` or `MARKET_CLOSED`. The daily-loss halt compares the last two closes, so it fires on the session after a losing session, which is stricter at the open than live M04. The owner accepted both on 2026-12-13 (06b ACCEPT). See ADR 0017, "Simulated risk inputs".
 4. **CAGR.** The authorization named a decimal square root for N1. CAGR also needs a fractional power, so fixed-point `ln` and `exp` were added under the same discipline and tests.
 5. **Target settlement.** The authorization did not specify how long an unfilled target is pursued. The engine retries each day from the latest close and gives up after 20 decision days (`EXPIRED`).
 6. **Fetch output.** `backtest:fetch` prints the dataset file name, hash and bar counts, not the directory, following the no-paths logging rule.
@@ -80,9 +80,35 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy C:\Users\blake\Tra
 
 The owner authorized M05-R1 on 2026-12-13 with selections S1, R1, L1, P0, N1, 06a ACCEPT, 06b ACCEPT, C2, W1 and G1. Engine version `m05-engine-v2` reserves same-day sell costs, skips cost-negative sells that could make cash negative, retries rejected targets for at most 20 decision days, requires dataset hashes for runs, freezes strategy-visible data, and reports bounded CAGR as `n/a` when it cannot be computed. Weight fitting now scales proportionally, preserving the requested mix. Results and reports include requested and effective weights, policy caps, a policy-capped buy-and-hold comparison, late-starting IEX data findings and the accepted simulation semantics. M05-R1 remains subject to independent reverification; this record does not mark owner acceptance.
 
-**M05-R1 follow-up (2026-12-14, uncommitted pending owner approval).** After `2e92efd`, two gaps in the S1 sell guard were found and corrected within the M05-R1 cash invariant:
+**M05-R1 follow-up (2026-12-14), committed as `e7fb55f` with the owner's in-session approval, in addition to the single commit G1 allowed.** After `2e92efd`, two gaps in the S1 sell guard were found and corrected within the M05-R1 cash invariant:
 
 - **Cumulative same-day sells.** Each sell was checked against the same starting cash, so two sells that were each affordable could together take cash below 0. The guard now accumulates the worst-case shortfalls of the sells already placed in the decision.
 - **Above-limit fills.** The worst case was taken at the limit, but a fill above the limit can credit one cent less (unchanged floored notional, slippage rounded up by a cent). With slippage above zero, the guard now subtracts one more cent.
 
 Regression tests cover both cases, plus a fixed-seed property test with fees, cheap sub-cent prices and repeated full exits. The engine version stays `m05-engine-v2`, because no results from `2e92efd` have been produced or accepted.
+
+**Data limitation (M05R-03).** Every `result.json` and `report.md` states: "Alpaca IEX history is limited (roughly 2016 onward); a dataset may begin later than requested." Under L1, a symbol whose first bar is more than 10 calendar days after the requested start is listed as a data-quality finding.
+
+**Independent reverification of `e7fb55f` (2026-12-14).** It returned `M05R1_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: every code fix works as authorized, and the gate passed with 693 passed / 100 skipped. The findings were mostly missing tests and documentation (M05R1R-01 to -04 and -06), plus one engine edge case (M05R1R-05). Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\M05-R1-INDEPENDENT-REVIEW.md`.
+
+**Second follow-up (2026-12-14, uncommitted pending owner approval).**
+
+- **Tests (M05R1R-01).** Added the reproductions the authorization required:
+  - the daily-loss-halt retry (M05R-02);
+  - a `backtest:run` refusal of a dataset whose hash was removed or left stale to move the holdout (M05R-04);
+  - a run that completes with CAGR `n/a` (M05R-05);
+  - a run-level tamper test (M05R-07);
+  - the cash-reserve assertion in the property test (M05R-01);
+  - the 10- versus 11-day L1 boundary;
+  - the 60/40 known answer under a 10% cap and the report lines for effective weights and capped count (M05R-08).
+- **Evidence (M05R1R-02).** Fail-before logs for the `2e92efd` tests and the changed-assertion table, in the M05-R1 evidence folder.
+- **Documentation (M05R1R-03, -04, -06).** ADR 0017 now covers:
+  - C2 fitting;
+  - the policy-capped row;
+  - CAGR `n/a`;
+  - the 06b strictness;
+  - sell-cost reservation in buy sizing.
+
+  This record, README and ROADMAP were refreshed. A stale test comment was fixed, and the v1-only `REJECTED` outcome is documented.
+
+- **Engine edge case (M05R1R-05).** A limit that rounds to 0.00 is treated as unpriced. Before, it could take ungated cash to −0.01 or throw division by zero at target issue. The M04 gate already refused such orders, so `backtest:run` was not affected.

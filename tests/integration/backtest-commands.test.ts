@@ -186,6 +186,35 @@ describe('backtest:run', () => {
     expect(lines[0]).toMatch(/^Usage: backtest:run/);
   });
 
+  it('refuses a dataset whose hash was removed or left stale to move the holdout (M05R-04)', () => {
+    const { datasetFile, policyFile, out } = fixtureFiles();
+    const original = JSON.parse(readFileSync(datasetFile, 'utf8')) as Record<string, unknown>;
+    const holdoutStart = String(original.holdoutStart);
+    const end = String(original.end);
+    const run = (file: string, extra: string[] = []) =>
+      runBacktestCommand(
+        ['--dataset', file, '--policy', policyFile, '--strategy', 'S-HOLD', '--out', out, ...extra],
+        io,
+        defaultRunDeps('x'),
+      );
+    // Moving the holdout to the last day would let a development run reach the original holdout.
+    const unhashed = join(directory, 'unhashed.json');
+    const unhashedDocument: Record<string, unknown> = { ...original, holdoutStart: end };
+    delete unhashedDocument.contentHash;
+    writeFileSync(unhashed, JSON.stringify(unhashedDocument));
+    expect(run(unhashed, ['--to', holdoutStart])).toBe(1);
+    expect(last()).toEqual({ error: 'Backtest failed', category: 'dataset-integrity' });
+    const stale = join(directory, 'stale.json');
+    writeFileSync(stale, JSON.stringify({ ...original, holdoutStart: end }));
+    expect(run(stale, ['--to', holdoutStart])).toBe(1);
+    expect(last()).toEqual({ error: 'Backtest failed', category: 'dataset-integrity' });
+    // The untouched dataset still refuses the same range as a holdout breach.
+    expect(run(datasetFile, ['--to', holdoutStart])).toBe(1);
+    expect(last()).toEqual({ error: 'Backtest failed', category: 'run-holdout' });
+    expect(readdirSync(directory).includes('results')).toBe(false);
+    expect(lines.join('\n')).not.toContain(directory);
+  });
+
   it('reports failures as a category without paths or values', () => {
     const { datasetFile, policyFile, out } = fixtureFiles();
     const run = (overrides: Record<string, string>) => {

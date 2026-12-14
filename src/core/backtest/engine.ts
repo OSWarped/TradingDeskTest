@@ -91,7 +91,13 @@ export interface RejectionRecord extends OrderRecord {
 }
 
 export type TargetOutcome =
-  'COMPLETE' | 'CONSTRAINED' | 'REJECTED' | 'EXPIRED' | 'SUPERSEDED' | 'OPEN';
+  | 'COMPLETE'
+  | 'CONSTRAINED'
+  /** Produced only by engine v1; kept so v1 result files still type-check. R1 retries instead. */
+  | 'REJECTED'
+  | 'EXPIRED'
+  | 'SUPERSEDED'
+  | 'OPEN';
 
 export interface TargetRecord {
   readonly id: string;
@@ -433,14 +439,16 @@ export function runEngine(options: EngineOptions): EngineResult {
         unpriced = true;
         continue;
       }
+      const limit = diff.isNegative() ? sellLimit(reference.close) : buyLimit(reference.close);
+      if (!limit.isPositive()) {
+        // A close below half a cent rounds the limit to 0.00, which is not a usable
+        // price (M05R1R-05): treat the symbol as unpriced today.
+        unpriced = true;
+        continue;
+      }
       if (diff.isNegative())
-        sells.push({
-          symbol,
-          side: 'SELL',
-          quantity: zero.subtract(diff),
-          limitPrice: sellLimit(reference.close),
-        });
-      else buys.push({ symbol, wanted: diff, limit: buyLimit(reference.close) });
+        sells.push({ symbol, side: 'SELL', quantity: zero.subtract(diff), limitPrice: limit });
+      else buys.push({ symbol, wanted: diff, limit });
     }
     if (!outstanding) {
       settle(target, date, 'COMPLETE');
@@ -676,7 +684,14 @@ export function runEngine(options: EngineOptions): EngineResult {
       const close = lastClose(symbol, index);
       if (!close) continue;
       const limit = buyLimit(close);
-      shares.set(symbol, equity.multiply(weight).divide(limit, 0, 'FLOOR'));
+      // A limit that rounds to 0.00 cannot size a position (M05R1R-05): keep the
+      // current holding for that symbol instead of dividing by zero.
+      shares.set(
+        symbol,
+        limit.isPositive()
+          ? equity.multiply(weight).divide(limit, 0, 'FLOOR')
+          : heldQuantity(symbol),
+      );
     }
     const previous: PendingTarget | null = pending;
     if (previous !== null) settle(previous, date, 'SUPERSEDED');

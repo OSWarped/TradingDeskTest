@@ -84,7 +84,7 @@ npm.cmd run risk:control -- arm --actor <owner> --reason "<why>" --confirm
 
 ## Backtesting (Milestone 05)
 
-Milestone 05 adds reproducible daily-bar backtests. It is implemented and awaiting independent review and owner acceptance. A backtest replays historical bars, sends every simulated order through the M04 risk rules, and compares the strategy with buy-and-hold SPY and with holding cash. It places no orders. Results are hypotheses about the past, not evidence of future profitability. See the [Milestone 05 record](docs/milestones/M05-BACKTESTING.md) and [ADR 0017](docs/architecture/decisions/0017-backtesting-engine.md).
+Milestone 05 adds reproducible daily-bar backtests. It is implemented, including the M05-R1 remediation, and awaiting independent verification of the latest follow-up and owner acceptance. A backtest replays historical bars, sends every simulated order through the M04 risk rules, and compares the strategy with buy-and-hold SPY and with holding cash. It places no orders. Results are hypotheses about the past, not evidence of future profitability. See the [Milestone 05 record](docs/milestones/M05-BACKTESTING.md) and [ADR 0017](docs/architecture/decisions/0017-backtesting-engine.md).
 
 ```sh
 npm.cmd run backtest:fetch -- --out <dataset directory>

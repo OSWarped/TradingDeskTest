@@ -4,7 +4,16 @@ import { runBacktest, serializeResult, type RunInput } from '../../src/core/back
 import { renderReport } from '../../src/core/backtest/report.js';
 import type { BarView, Strategy } from '../../src/core/backtest/strategy.js';
 import { createStrategy } from '../../src/core/strategies/strategies.js';
-import { centsToPrice, dataset, policy, prng, type BarSpec } from '../support/backtest-fixtures.js';
+import { validateDataset } from '../../src/core/backtest/dataset.js';
+import {
+  centsToPrice,
+  content,
+  dataset,
+  flat,
+  policy,
+  prng,
+  type BarSpec,
+} from '../support/backtest-fixtures.js';
 
 function walk(seed: number, days: number, start: number): BarSpec[] {
   const random = prng(seed);
@@ -162,5 +171,111 @@ describe('report and data quality', () => {
     expect(report).toContain('## Simulation notes');
     expect(report).toContain('Alpaca IEX history is limited');
     expect(report).toContain('Policy caps: max position');
+  });
+});
+
+describe('M05-R1 run-level reproductions', () => {
+  it('flags a symbol whose first bar is more than 10 calendar days after the start (L1)', () => {
+    const bars = walk(7, 30, 10000);
+    const lateBy = (start: string) =>
+      runBacktest(
+        input({
+          dataset: validateDataset({ ...content({ SPY: bars }), start }),
+          strategy: createStrategy('S-HOLD'),
+        }),
+      ).dataQuality.lateStartingSymbols;
+    // The first bar is 2020-01-06.
+    expect(lateBy('2019-12-27')).toEqual([]); // 10 days: not flagged
+    expect(lateBy('2019-12-26')).toEqual([
+      { symbol: 'SPY', requestedStart: '2019-12-26', firstBar: '2020-01-06' },
+    ]); // 11 days: flagged
+  });
+
+  it('completes a short run whose CAGR leaves the decimal bounds and reports n/a (M05R-05)', () => {
+    const jump = dataset({
+      SPY: [
+        flat('100'),
+        { o: '100', h: '101', l: '99', c: '100' },
+        { o: '300', h: '301', l: '299', c: '300' }, // a 3x day
+        flat('300'),
+      ],
+    });
+    const result = runBacktest(
+      input({
+        dataset: jump,
+        strategy: createStrategy('S-HOLD'),
+        limitBandBps: Decimal.parse('0'),
+      }),
+    );
+    expect(result.manifest.period).toMatchObject({ from: '2020-01-06', to: '2020-01-08' });
+    expect(result.benchmark.metrics.annualizedReturn).toBeNull();
+    expect(renderReport(result)).toContain('n/a');
+  });
+
+  it('keeps a run byte-identical when the strategy tries to mutate shared data (M05R-07)', () => {
+    const hold = createStrategy('S-HOLD');
+    let attempts = 0;
+    let refused = 0;
+    const tamper = (action: () => void) => {
+      attempts += 1;
+      try {
+        action();
+      } catch {
+        refused += 1;
+      }
+    };
+    const mutating: Strategy = {
+      id: hold.id,
+      version: hold.version,
+      parameters: hold.parameters,
+      decide(view: BarView) {
+        const writable = (value: unknown) => value as Record<string, unknown>;
+        tamper(() => (view.symbols as string[]).push('XYZ'));
+        const bar = view.bar('SPY');
+        if (bar !== undefined) {
+          tamper(() => {
+            writable(bar).open = bar.high;
+          });
+          tamper(() => {
+            writable(bar.close).units = 1n;
+          });
+          tamper(() => {
+            writable(bar.low).scale = 9;
+          });
+        }
+        const closes = view.closes('SPY', 1);
+        tamper(() => {
+          writable(closes[0]).units = 1n;
+        });
+        return hold.decide(view);
+      },
+    };
+    const clean = runBacktest(input({ strategy: hold }));
+    const tampered = runBacktest(input({ strategy: mutating }));
+    expect(attempts).toBeGreaterThan(0);
+    expect(refused).toBe(attempts);
+    expect(serializeResult(tampered)).toBe(serializeResult(clean));
+  });
+
+  it('reports requested and effective weights and the capped count under a 10% cap (M05R-08)', () => {
+    const result = runBacktest(
+      input({
+        strategy: createStrategy('S-REBAL'),
+        policy: policy({ maxPositionPct: '10', cashReservePct: '5' }),
+      }),
+    );
+    const first = result.strategy.engine.targets[0];
+    expect(first).toMatchObject({
+      weights: { AGG: '0.4', SPY: '0.6' },
+      effectiveWeights: { AGG: '0.0666666666664', SPY: '0.0999999999996' },
+      capped: true,
+    });
+    const report = renderReport(result);
+    const count = String(result.strategy.engine.targets.length);
+    expect(report).toContain(`- Capped targets: ${count} of ${count}`);
+    expect(report).toContain(
+      '- First target requested/effective weights: {"AGG":"0.4","SPY":"0.6"} / {"AGG":"0.0666666666664","SPY":"0.0999999999996"}',
+    );
+    expect(report).toContain('Policy caps: max position 10%; cash reserve 5%');
   });
 });

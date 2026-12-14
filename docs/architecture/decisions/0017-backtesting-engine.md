@@ -35,9 +35,9 @@ The engine is `src/core/backtest/engine.ts`. For calendar day _d_:
 
 1. **Decision** at _d_'s session start + 09:30 (America/New_York, taken from the bar timestamp, so daylight saving is handled by the data). Orders toward the pending target are sized from the account as marked at _d−1_'s close:
    - sells first, then buys;
-   - buys are capped by whole-share affordability against `cash − open-buy reservations − reserve`, using exactly the evaluator's rounding (notional and slippage rounded up to cents, plus the fee, compared with cash rounded down);
+   - buys are capped by whole-share affordability against `cash − open-buy reservations − worst-case fees and slippage of the sells placed that day − reserve` (sell proceeds are never counted), using exactly the evaluator's rounding (notional and slippage rounded up to cents, plus the fee, compared with cash rounded down);
    - buys are also capped by the position limit when the run is fitted to the policy;
-   - limits are _d−1_'s close × (1 ± `limitBandBps`), rounded HALF_EVEN to cents.
+   - limits are _d−1_'s close × (1 ± `limitBandBps`), rounded HALF_EVEN to cents. A limit that rounds to 0.00 (a close below half a cent) is not a usable price: the symbol is treated as unpriced for the day, and at target issue the current holding is kept for it.
 2. **Risk.** Each order becomes a `TradeProposalV2` (LIMIT/DAY, attributed to the strategy, the target and the bar) and is evaluated with the pure M04 `evaluateRisk`. Rejections are recorded with their reason codes. Earlier approvals in the same decision are passed as open orders.
 3. **Fill** under owner selection F1, against bar _d_:
    - a buy fills only if _low < limit_, at min(open, limit);
@@ -56,7 +56,7 @@ The evaluator checks data ages, clock state and losses. The engine builds every 
 
 - **Instants.** `evaluatedAt`, the account, position, open-order and market-data instants, and the clock `observedAt` all equal the decision instant. The data-age, account-age, clock-age and market-closed rules therefore always pass; a backtest cannot produce `STALE_*` or `MARKET_CLOSED`. They protect live feeds and have no meaning for a daily-bar replay.
 - **Clock.** `isOpen` is true. `nextClose` is the session start + 16:00, and `nextOpen` is the next session's decision instant.
-- **Account.** `equity` is the mark at _d−1_'s close and `lastEquity` the mark at _d−2_'s close. The daily-loss halt therefore means "the last session lost at least `dailyLossPct`". `cash` is the simulated cash. `buyingPower` equals cash and is never read.
+- **Account.** `equity` is the mark at _d−1_'s close and `lastEquity` the mark at _d−2_'s close. The daily-loss halt therefore means "the last session lost at least `dailyLossPct`". That is stricter at the open than live M04 (owner selection 06b ACCEPT): live, `lastEquity` is the previous close, so at the open the halt fires only on a loss since that close, not on the previous session's loss. A target refused by the halt stays open and is retried on later decision days (R1). `cash` is the simulated cash. `buyingPower` equals cash and is never read.
 - **Risk state.** The armed flag is true, the run being owner-started. Peak equity, the kill-switch latch and recent approvals are held in memory and updated from each evaluation's effects, as the M04 store applies them: the peak only rises and the latch is never cleared. A latched kill switch therefore stops all buying for the rest of the run, because a backtest has no owner to re-arm it.
 
 The M04 decision store is never opened, and no M04 code was changed.
@@ -68,7 +68,12 @@ The M04 decision store is never opened, and no M04 code was changed.
 - **Self-check.** S-HOLD of the benchmark symbol is run twice with the targets fitted to the policy: once through the risk gate and once without it. The two must be equal mark for mark and trade for trade, with no rejections.
   - This is a deliberate interpretation of the authorization's "S-HOLD must match the benchmark exactly".
   - Every valid M04 policy has `maxPositionPct` < 100 and `cashReservePct` > 0, so a risk-gated S-HOLD can never hold as much as an uncapped buy-and-hold.
-  - The check instead proves that the risk gate approves exactly what the engine sizes within the policy. The uncapped benchmark is reported separately.
+  - The check instead proves that the risk gate approves exactly what the engine sizes within the policy (owner selection 06a ACCEPT). The uncapped benchmark is reported separately.
+- **Policy-capped buy-and-hold.** The ungated, policy-fitted S-HOLD run that the self-check computes is also reported as its own row ("Policy-capped buy-and-hold", `cappedBenchmark` in `result.json`). It shows what buy-and-hold achieves under the same position cap and reserve, so a capped strategy is compared fairly.
+
+### Weight fitting (owner selection C2)
+
+Before shares are computed, target weights are scaled proportionally: every weight is multiplied by `min(1, maxPositionPct / largest weight, (100 − cashReservePct) / total)`, at 12 decimal places rounded down. The requested mix is kept and less is invested. For example, 60/40 under a 10% cap becomes 0.0999999999996 / 0.0666666666664. Every target records its requested weights, effective weights and whether it was capped. Reports show the policy caps, how many targets were capped, and the first target's requested and effective weights.
 
 ### Metrics
 
@@ -76,7 +81,7 @@ The M04 decision store is never opened, and no M04 code was changed.
 
 - Exact decimals only (selection N1). Square root, natural logarithm and exponential are fixed-point `bigint` routines with 12 guard digits. They are tested against values computed independently with Python's `decimal` module.
 - Daily returns are taken at 12 places. Annualization uses 252 trading days.
-- CAGR is `(E_end / E_start)^(252 / n) − 1`. Volatility is the sample standard deviation × √252. Sharpe uses a risk-free rate of 0.
+- CAGR is `(E_end / E_start)^(252 / n) − 1`. When that value leaves the decimal bounds (for example a large move over a few days), CAGR is reported as `null` (`n/a` in the report) and the run completes (owner selection N1). Volatility is the sample standard deviation × √252. Sharpe uses a risk-free rate of 0.
 - Maximum drawdown is reported with its peak and trough dates. Turnover is traded notional / average equity. Exposure is the average of positions value / equity.
 
 ### Holdout and reproducibility

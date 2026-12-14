@@ -266,7 +266,8 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
       ]),
       policy({ maxPositionPct: '50', cashReservePct: '10' }).policy,
     );
-    // Caps: SPY 0.6 → 0.5; total 0.9 fits the 0.9 budget.
+    // C2: every weight is scaled by floor12(0.5 / 0.6), keeping the 3:2 mix; the
+    // total then fits the 0.9 budget.
     expect(fitted.get('SPY')?.toString()).toBe('0.4999999999998');
     expect(fitted.get('AGG')?.toString()).toBe('0.3333333333332');
     const scaled = fitWeights(
@@ -274,6 +275,25 @@ describe('fill and fee arithmetic (owner fill model F1)', () => {
       policy({ maxPositionPct: '95', cashReservePct: '5' }).policy,
     );
     expect(scaled.get('SPY')?.toString()).toBe('0.950000000000');
+  });
+
+  it('scales a 60/40 mix proportionally under a 10% position cap (C2 known answer)', () => {
+    const fitted = fitWeights(
+      new Map([
+        ['AGG', d('0.4')],
+        ['SPY', d('0.6')],
+      ]),
+      policy({ maxPositionPct: '10', cashReservePct: '5' }).policy,
+    );
+    // factor = floor12(0.1 / 0.6) = 0.166666666666 → 10% / 6.67%, the 3:2 mix kept.
+    expect(fitted.get('SPY')?.toString()).toBe('0.0999999999996');
+    expect(fitted.get('AGG')?.toString()).toBe('0.0666666666664');
+    expect(
+      fitted
+        .get('SPY')
+        ?.multiply(d('2'))
+        .compare(fitted.get('AGG')?.multiply(d('3')) ?? d('0')),
+    ).toBe(0);
   });
 });
 
@@ -330,6 +350,41 @@ describe('risk gate (M04 evaluator, in-memory state)', () => {
     // The sell decision on 2020-01-09 already sees the breach and latches; sells stay allowed.
     expect(result.riskState).toMatchObject({ killSwitchLatched: true, latchedOn: '2020-01-09' });
     expect(result.riskState.peakEquity).toBe('10000.00');
+  });
+
+  it('retries a target refused by the daily-loss halt once the halt has passed (M05R-02)', () => {
+    const data = dataset({
+      AGG: Array.from({ length: 6 }, () => wide('10', '0.5')),
+      SPY: [
+        wide('100', '1'),
+        wide('100', '1'), // SPY buy fills
+        wide('80', '1'), // a 20% loss day; the strategy adds AGG
+        wide('80', '1'), // decision on the session after the loss: halted
+        wide('80', '1'), // the halt has passed: retried and filled
+        wide('80', '1'),
+      ],
+    });
+    const result = runEngine(
+      options(data, scripted({ 0: { SPY: '0.9' }, 2: { AGG: '0.05', SPY: '0.9' } }), {
+        policy: policy({ dailyLossPct: '5' }),
+      }),
+    );
+    expect(result.rejections.map((rejection) => `${rejection.date} ${rejection.symbol}`)).toEqual([
+      '2020-01-09 AGG',
+      '2020-01-09 SPY',
+    ]);
+    for (const rejection of result.rejections)
+      expect(rejection.reasons).toContain('DAILY_LOSS_HALT');
+    expect(result.trades.map((trade) => `${trade.date} ${trade.side} ${trade.symbol}`)).toEqual([
+      '2020-01-07 BUY SPY',
+      '2020-01-10 BUY AGG',
+      '2020-01-10 BUY SPY',
+    ]);
+    expect(result.targets[1]).toMatchObject({ outcome: 'COMPLETE', settledOn: '2020-01-10' });
+    expect(result.finalHoldings).toEqual({
+      AGG: result.targets[1]?.shares.AGG,
+      SPY: result.targets[1]?.shares.SPY,
+    });
   });
 
   it('applies the order rate limit across proposals of the same decision', () => {
@@ -395,6 +450,20 @@ describe('risk gate (M04 evaluator, in-memory state)', () => {
         expect(d(mark.equity).compare(d(mark.cash).add(d(mark.positionsValue)))).toBe(0);
       }
       for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+      // After a buy fills, cash stays at or above the reserve sized from the
+      // equity marked at the previous close (one cent of tolerance).
+      const reservePct = d(reserve);
+      for (const trade of result.trades) {
+        if (trade.side !== 'BUY') continue;
+        const day = result.marks.findIndex((mark) => mark.date === trade.date);
+        const previous = result.marks[day - 1];
+        if (previous === undefined) continue;
+        const floor = d(previous.equity)
+          .multiply(reservePct)
+          .divide(d('100'), 2, 'CEILING')
+          .subtract(d('0.01'));
+        expect(d(trade.cashAfter).compare(floor)).toBeGreaterThanOrEqual(0);
+      }
       for (const rejection of result.rejections)
         for (const reason of rejection.reasons)
           expect(['INSUFFICIENT_CASH', 'CASH_RESERVE', 'POSITION_LIMIT']).not.toContain(reason);
@@ -495,6 +564,44 @@ describe('engine behaviour', () => {
     // Day 1: SPY has no bar → expired. Day 2: no reference bar on day 1 → skipped. Day 3: fills.
     expect(result.expired.map((order) => order.date)).toEqual(['2020-01-07']);
     expect(result.trades.map((trade) => trade.date)).toEqual(['2020-01-09']);
+  });
+
+  it('treats a limit that rounds to 0.00 as unpriced instead of selling at it (M05R1R-05)', () => {
+    const dip: BarSpec = { o: '0.01', h: '0.01', l: '0.005', c: '0.01' };
+    const data = dataset({
+      AGG: [
+        flat('0.01'),
+        dip, // AGG buy fills
+        { o: '0.01', h: '0.01', l: '0.004', c: '0.004' }, // close below half a cent
+        { o: '0.005', h: '0.006', l: '0.004', c: '0.005' },
+        flat('0.005'),
+      ],
+      GLD: [flat('0.01'), dip, dip, dip, dip],
+    });
+    const result = runEngine(
+      options(data, scripted({ 0: { AGG: '0.01' }, 2: { GLD: '0.5' } }), {
+        policy: policy({ feePerOrderUsd: '0', slippageBps: '5000' }),
+        initialCash: d('1.00'),
+        limitBandBps: d('0'),
+        riskGate: false,
+        fitToPolicy: false,
+      }),
+    );
+    // The AGG exit on 2020-01-09 would have used a 0.00 limit; it is skipped as unpriced.
+    expect(
+      result.trades.some((trade) => trade.side === 'SELL' && trade.date === '2020-01-09'),
+    ).toBe(false);
+    for (const mark of result.marks) expect(d(mark.cash).isNegative()).toBe(false);
+    for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
+  });
+
+  it('issues a target without dividing by a 0.00 limit when a close is below half a cent', () => {
+    const data = dataset({ SPY: [flat('0.004'), flat('0.004'), flat('0.004')] });
+    const result = runEngine(
+      options(data, holdStrategy('SPY'), { riskGate: false, fitToPolicy: false }),
+    );
+    expect(result.targets[0]).toMatchObject({ shares: { SPY: '0' }, outcome: 'COMPLETE' });
+    expect(result.trades).toEqual([]);
   });
 
   it('refuses invalid ranges, cash and band', () => {
