@@ -441,8 +441,8 @@ export function runEngine(options: EngineOptions): EngineResult {
       }
       const limit = diff.isNegative() ? sellLimit(reference.close) : buyLimit(reference.close);
       if (!limit.isPositive()) {
-        // A close below half a cent rounds the limit to 0.00, which is not a usable
-        // price (M05R1R-05): treat the symbol as unpriced today.
+        // A limit that rounds to 0.00 (a close up to about half a cent, depending on
+        // the band) is not a usable price (M05R1R-05): treat the symbol as unpriced today.
         unpriced = true;
         continue;
       }
@@ -683,15 +683,13 @@ export function runEngine(options: EngineOptions): EngineResult {
     for (const [symbol, weight] of fitted) {
       const close = lastClose(symbol, index);
       if (!close) continue;
+      // A limit that rounds to 0.00 cannot size a position (M05R1R-05). Size it at
+      // the smallest usable price, 0.01, which asks for no more shares than the
+      // weight allows at this close. Execution treats the symbol as unpriced until
+      // its limit is usable again, and the target expires if it never is (C489R-06).
       const limit = buyLimit(close);
-      // A limit that rounds to 0.00 cannot size a position (M05R1R-05): keep the
-      // current holding for that symbol instead of dividing by zero.
-      shares.set(
-        symbol,
-        limit.isPositive()
-          ? equity.multiply(weight).divide(limit, 0, 'FLOOR')
-          : heldQuantity(symbol),
-      );
+      const sizingPrice = limit.isPositive() ? limit : oneCent;
+      shares.set(symbol, equity.multiply(weight).divide(sizingPrice, 0, 'FLOOR'));
     }
     const previous: PendingTarget | null = pending;
     if (previous !== null) settle(previous, date, 'SUPERSEDED');

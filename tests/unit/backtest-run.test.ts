@@ -209,7 +209,11 @@ describe('M05-R1 run-level reproductions', () => {
     );
     expect(result.manifest.period).toMatchObject({ from: '2020-01-06', to: '2020-01-08' });
     expect(result.benchmark.metrics.annualizedReturn).toBeNull();
-    expect(renderReport(result)).toContain('n/a');
+    const benchmarkRow = renderReport(result)
+      .split('\n')
+      .find((line) => line.startsWith('| Buy-and-hold SPY |'));
+    // The Annualized column is the fifth cell of the row (C489R-04).
+    expect(benchmarkRow?.split('|')[4]?.trim()).toBe('n/a');
   });
 
   it('keeps a run byte-identical when the strategy tries to mutate shared data (M05R-07)', () => {

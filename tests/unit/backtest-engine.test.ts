@@ -572,7 +572,7 @@ describe('engine behaviour', () => {
       AGG: [
         flat('0.01'),
         dip, // AGG buy fills
-        { o: '0.01', h: '0.01', l: '0.004', c: '0.004' }, // close below half a cent
+        { o: '0.01', h: '0.01', l: '0.004', c: '0.004' }, // limit rounds to 0.00
         { o: '0.005', h: '0.006', l: '0.004', c: '0.005' },
         flat('0.005'),
       ],
@@ -595,13 +595,47 @@ describe('engine behaviour', () => {
     for (const trade of result.trades) expect(d(trade.cashAfter).isNegative()).toBe(false);
   });
 
-  it('issues a target without dividing by a 0.00 limit when a close is below half a cent', () => {
+  it('sizes a target at 0.01 instead of dividing by a 0.00 limit (M05R1R-05, C489R-06)', () => {
     const data = dataset({ SPY: [flat('0.004'), flat('0.004'), flat('0.004')] });
     const result = runEngine(
       options(data, holdStrategy('SPY'), { riskGate: false, fitToPolicy: false }),
     );
-    expect(result.targets[0]).toMatchObject({ shares: { SPY: '0' }, outcome: 'COMPLETE' });
+    // 10,000.00 at the 0.01 sizing price; the 0.00 limit is never traded.
+    expect(result.targets[0]).toMatchObject({ shares: { SPY: '1000000' } });
     expect(result.trades).toEqual([]);
+  });
+
+  it('still reduces a holding requested while its limit rounded to 0.00 (C489R-06)', () => {
+    const data = dataset({
+      AGG: [
+        flat('0.01'),
+        { o: '0.01', h: '0.011', l: '0.009', c: '0.01' }, // AGG buy fills
+        flat('0.004'), // the second target is issued at a 0.004 close
+        flat('0.05'), // the exit is unpriced today (0.00 limit)
+        { o: '0.05', h: '0.06', l: '0.04', c: '0.05' }, // the exit fills
+        flat('0.05'),
+      ],
+      GLD: [flat('1'), flat('1'), flat('1'), flat('1'), flat('1'), flat('1')],
+    });
+    const result = runEngine(
+      options(data, scripted({ 0: { AGG: '0.9' }, 2: { AGG: '0.001', GLD: '0.5' } }), {
+        policy: policy({ feePerOrderUsd: '0', slippageBps: '0' }),
+        initialCash: d('10.00'),
+        limitBandBps: d('0'),
+        riskGate: false,
+        fitToPolicy: false,
+      }),
+    );
+    // 900 AGG bought at 0.01. The second target is issued at a 0.004 close: AGG is
+    // sized at 0.01 (4.60 x 0.001 / 0.01 = 0 shares), not kept at 900.
+    expect(result.targets[1]).toMatchObject({ shares: { AGG: '0', GLD: '2' } });
+    const aggTrades = result.trades.filter((trade) => trade.symbol === 'AGG');
+    expect(aggTrades.map((trade) => [trade.side, trade.quantity])).toEqual([
+      ['BUY', '900'],
+      ['SELL', '900'],
+    ]);
+    // The exit waits for a usable limit: it is not attempted at 0.00 the day after the dip.
+    expect(aggTrades[1]?.date).toBe(data.calendar[4]);
   });
 
   it('refuses invalid ranges, cash and band', () => {

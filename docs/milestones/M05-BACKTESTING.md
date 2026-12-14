@@ -91,7 +91,7 @@ Regression tests cover both cases, plus a fixed-seed property test with fees, ch
 
 **Independent reverification of `e7fb55f` (2026-12-14).** It returned `M05R1_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: every code fix works as authorized, and the gate passed with 693 passed / 100 skipped. The findings were mostly missing tests and documentation (M05R1R-01 to -04 and -06), plus one engine edge case (M05R1R-05). Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\M05-R1-INDEPENDENT-REVIEW.md`.
 
-**Second follow-up (2026-12-14, uncommitted pending owner approval).**
+**Second follow-up (2026-12-14, committed as `c489aad` with owner approval).**
 
 - **Tests (M05R1R-01).** Added the reproductions the authorization required:
   - the daily-loss-halt retry (M05R-02);
@@ -111,4 +111,13 @@ Regression tests cover both cases, plus a fixed-seed property test with fees, ch
 
   This record, README and ROADMAP were refreshed. A stale test comment was fixed, and the v1-only `REJECTED` outcome is documented.
 
-- **Engine edge case (M05R1R-05).** A limit that rounds to 0.00 is treated as unpriced. Before, it could take ungated cash to −0.01 or throw division by zero at target issue. The M04 gate already refused such orders, so `backtest:run` was not affected.
+- **Engine edge case (M05R1R-05).** A limit that rounds to 0.00 is treated as unpriced. Before, it could take ungated cash to −0.01, which the M04 gate already refused, or throw division by zero at target issue. The division happened before the risk gate, so it could also fail a `backtest:run` as `unknown` when a close rounded the limit to 0.00.
+
+**Independent reverification of `c489aad` (2026-12-14).** It returned `C489AAD_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: M05R1R-01 to -06 are closed, and the gate passed with 702 passed / 100 skipped. Report: `C:\Users\blake\AppData\Local\Temp\td-m05-r1-review\C489AAD-INDEPENDENT-REVIEW.md`.
+
+**Third follow-up (2026-12-14, uncommitted pending owner approval).**
+
+- **Zero-limit sizing (C489R-06).** At target issue, a symbol whose limit rounds to 0.00 kept its current holding, so a request to reduce, but not exit, a sub-cent holding was dropped without a record. It is now sized at 0.01, the smallest usable price, which asks for no more shares than the weight allows at the issue-day price. Execution keeps treating the symbol as unpriced until its limit is usable, and the target expires after 20 decision days if it never is. The engine version stays `m05-engine-v2`, because no results have been produced or accepted.
+- **Tests.** A regression test reduces a holding requested at a 0.004 close once the price recovers; it fails on `c489aad`. The CAGR report test now checks the Annualized cell of the benchmark row, not any `n/a` in the report (C489R-04).
+- **Wording.** Records and comments now say a limit "rounds to 0.00" instead of "a close below half a cent" (C489R-03). This entry, ADR 0017's status and ARCHITECTURE were updated (C489R-01, -02, -08).
+- **Owner confirmations (C489R-07).** The owner approved the two commits beyond G1's single commit (`e7fb55f` and `c489aad`) in session, and ended the W1 quiet window early on 2026-12-14 after reporting the IEX check complete. _Pending the owner's confirmation in this record._
