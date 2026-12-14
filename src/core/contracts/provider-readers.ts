@@ -8,6 +8,8 @@ export interface AccountSummary {
   readonly tradingBlocked: boolean;
   readonly accountBlocked: boolean;
   readonly transfersBlocked: boolean;
+  /** Prior-session closing equity (Alpaca `last_equity`), when the provider supplies it. */
+  readonly lastEquity?: string;
 }
 
 export interface PortfolioPosition {

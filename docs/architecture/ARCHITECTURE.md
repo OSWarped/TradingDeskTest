@@ -77,4 +77,6 @@ Each historical page is validated as a unit. Prices must be positive and form a 
 
 Milestone 02 composes a provider-neutral stream with a bounded market monitor and a SQLite store. The adapter validates whole frames before admission. The monitor processes bounded batches and publishes health summaries. The store commits observations, immutable ingest-time eligibility, latest state, and condition transitions together. Gap pruning cannot remove retained observation eligibility. A gap disarms continuity-dependent conditions until an eligible trade from the current ready session establishes a strict baseline. Known local loss is summarized separately from unknown external loss. [M02 recovery and loss policy](../milestones/M02-REMEDIATION.md)
 
-AI orchestration, strategies, risk calculation, execution, accounting, reporting, dashboards, and deployment automation remain planned.
+Milestone 04, which is implemented and awaiting independent review, adds a pure, deterministic, fail-closed risk evaluator over lossless `bigint` decimals. It records every decision in a separate rollback-journal SQLite database and returns an approval only after the record commits. An approval is not an execution request, and M04 places no orders. See [ADR 0014](decisions/0014-lossless-money.md), [ADR 0015](decisions/0015-risk-evaluation.md), [ADR 0016](decisions/0016-risk-decision-store.md) and the [Milestone 04 record](../milestones/M04-RISK-MANAGEMENT.md).
+
+AI orchestration, strategies, execution, accounting, reporting, dashboards, and deployment automation remain planned.

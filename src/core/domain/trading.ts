@@ -8,6 +8,7 @@ import type {
   StrategyId,
   TradeProposalId,
 } from './identifiers.js';
+import type { RiskReasonCode } from './risk-reasons.js';
 
 export interface FinancialInstrument {
   readonly symbol: string;
@@ -44,6 +45,36 @@ export interface RiskDecision {
   readonly outcome: 'APPROVED' | 'REJECTED';
   readonly reasons: readonly string[];
   readonly decidedAt: string;
+}
+
+/**
+ * Versioned, evaluable proposal (ADR 0015). It extends the original contract
+ * with the order shape the risk evaluator needs. It is still intent only: it
+ * authorizes nothing.
+ */
+export interface TradeProposalV2 extends TradeProposal {
+  readonly version: 2;
+  readonly orderType: 'LIMIT';
+  readonly limitPrice: string;
+  readonly timeInForce: 'DAY';
+  readonly correlationId: CorrelationId;
+}
+
+/**
+ * Versioned risk decision with closed reason codes and the policy and input
+ * digests it was made under. `reasons` is empty only when `outcome` is APPROVED.
+ */
+export interface RiskDecisionV2 {
+  readonly version: 2;
+  readonly proposalId: TradeProposalId | null;
+  readonly decisionRecordId: DecisionRecordId;
+  readonly outcome: 'APPROVED' | 'REJECTED';
+  readonly reasons: readonly RiskReasonCode[];
+  readonly policyVersion: string;
+  readonly configHash: string;
+  readonly snapshotDigest: string | null;
+  readonly decidedAt: string;
+  readonly recorded: boolean;
 }
 
 export interface ExecutionRequest {
