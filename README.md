@@ -92,3 +92,19 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy <policy file> --st
 ```
 
 `backtest:fetch` reads split- and dividend-adjusted daily IEX bars through the existing Alpaca market-data settings and writes a hashed dataset file. `backtest:run` needs no network or credentials. Datasets, policies and results must be local paths outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data`; keep them out of the repository, which never commits them. Development runs exclude the dataset's holdout period; a holdout run needs `--holdout`.
+
+## Paper trading (Milestone 06)
+
+M06 provides one owner-run S-TREND SPY/SMA100 cycle. It reconciles durable execution state first, evaluates each proposal through M04, separately verifies and persists an `ExecutionRequest`, and submits an idempotent whole-share LIMIT/DAY order only to Alpaca's paper host. It is paper-only and is not evidence of profitability. See the [M06 record](docs/milestones/M06-PAPER-TRADING.md), [ADR 0018](docs/architecture/decisions/0018-paper-execution-authorization.md), and [ADR 0019](docs/architecture/decisions/0019-execution-store-reconciliation.md).
+
+The owner must supply all existing provider and risk variables plus `EXECUTION_DB_PATH`, `EXECUTION_DB_MAX_MIB`, `EXECUTION_RETENTION_DAYS`, `AUTHORIZATION_MAX_AGE_SECONDS`, `TRADE_OPEN_DELAY_MINUTES`, and `TRADE_CLOSE_GUARD_MINUTES` in the process environment. `LIMIT_BAND_BPS` defaults to `50` and `TRADE_STRATEGY_BUDGET_USD` defaults to `100000`. The `trade:*` scripts deliberately do not load `.env` files.
+
+```sh
+npm.cmd run trade:cycle
+npm.cmd run trade:stop -- --actor <owner> --reason "<why>" --confirm
+npm.cmd run trade:resume -- --actor <owner> --reason "<why>" --confirm
+npm.cmd run trade:status
+npm.cmd run trade:export -- --out <directory>
+```
+
+The cycle refuses non-`PK` credentials, stopped or degraded state, closed or guarded market times, concurrent cycles, foreign orders, unexplained SPY positions, stale decisions and reconciliation uncertainty. `trade:stop` cancels only open orders carrying the `td6-` prefix. The first paper cycle requires the owner's immediate confirmation and observation.

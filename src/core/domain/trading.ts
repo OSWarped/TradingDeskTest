@@ -81,9 +81,21 @@ export interface ExecutionRequest {
   readonly id: ExecutionRequestId;
   readonly proposalId: TradeProposalId;
   readonly decisionRecordId: DecisionRecordId;
+  readonly strategyId: StrategyId;
+  readonly initiatingEventId: EventId;
+  readonly correlationId: CorrelationId;
   readonly portfolioId: PortfolioId;
   readonly mode: 'PAPER';
   readonly authorizedAt: string;
+  readonly clientOrderId: string;
+  readonly order: {
+    readonly symbol: string;
+    readonly side: 'BUY' | 'SELL';
+    readonly quantity: string;
+    readonly orderType: 'LIMIT';
+    readonly limitPrice: string;
+    readonly timeInForce: 'DAY';
+  };
 }
 
 export interface ExecutionResult {
