@@ -1,5 +1,6 @@
 import type { ExecutionStore, PaperOrderPort, ProviderOrder } from '../core/execution/contracts.js';
 import { isPaperExecutionRequest } from '../core/execution/validation.js';
+import { Decimal } from '../core/money/decimal.js';
 
 export class SubmissionError extends Error {
   public constructor(readonly category: 'request' | 'uncertain' | 'provider') {
@@ -13,13 +14,22 @@ export function createTradingSubmitter(
   orders: PaperOrderPort,
   now: () => string,
 ) {
+  const sameDecimal = (left: string | null, right: string) => {
+    if (left === null) return false;
+    try {
+      return Decimal.parse(left).compare(Decimal.parse(right)) === 0;
+    } catch {
+      return false;
+    }
+  };
   const matches = (stored: ReturnType<ExecutionStore['readRequest']>, order: ProviderOrder) =>
     stored !== null &&
     order.clientOrderId === stored.request.clientOrderId &&
     order.symbol === stored.request.order.symbol &&
+    order.side !== null &&
     order.side === stored.request.order.side.toLowerCase() &&
-    order.quantity === stored.request.order.quantity &&
-    order.limitPrice === stored.request.order.limitPrice;
+    sameDecimal(order.quantity, stored.request.order.quantity) &&
+    sameDecimal(order.limitPrice, stored.request.order.limitPrice);
   return {
     async submit(requestId: string, signal?: AbortSignal): Promise<ProviderOrder> {
       const stored = store.readRequest(requestId);
@@ -48,15 +58,13 @@ export function createTradingSubmitter(
       }
     },
     async refreshSubmitted(signal?: AbortSignal): Promise<readonly ProviderOrder[]> {
-      const submitted = store.listRequests(['SUBMITTED']);
-      const after = submitted[0]?.request.authorizedAt;
-      const provider = await orders.list('all', after, signal);
-      const byId = new Map(provider.map((order) => [order.id, order]));
+      const submitted = store.listActiveSubmitted();
+      if (submitted.some((stored) => !isPaperExecutionRequest(stored.request)))
+        throw new SubmissionError('request');
       const result: ProviderOrder[] = [];
       for (const stored of submitted) {
-        const order =
-          stored.providerOrderId === null ? undefined : byId.get(stored.providerOrderId);
-        if (order === undefined) throw new SubmissionError('uncertain');
+        const order = await orders.findByClientOrderId(stored.request.clientOrderId, signal);
+        if (stored.providerOrderId !== order?.id) throw new SubmissionError('uncertain');
         if (!matches(stored, order)) throw new SubmissionError('provider');
         store.appendOrderState(stored.request.id, order, now());
         result.push(order);

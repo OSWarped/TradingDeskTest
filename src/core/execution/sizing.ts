@@ -17,6 +17,11 @@ export function liveTargetOrders(input: {
   readonly budget: Decimal;
   readonly cash: Decimal;
   readonly holdings: ReadonlyMap<string, Decimal>;
+  readonly openOrders: readonly {
+    readonly symbol: string;
+    readonly side: 'BUY' | 'SELL';
+    readonly remainingQuantity: Decimal;
+  }[];
   readonly referencePrices: ReadonlyMap<string, Decimal>;
   readonly limitBandBps: Decimal;
 }): readonly LiveTargetOrder[] {
@@ -42,7 +47,13 @@ export function liveTargetOrders(input: {
   for (const symbol of symbols) {
     const price = input.referencePrices.get(symbol);
     if (!price) continue;
-    const held = input.holdings.get(symbol) ?? Decimal.zero();
+    let held = input.holdings.get(symbol) ?? Decimal.zero();
+    for (const open of input.openOrders)
+      if (open.symbol === symbol)
+        held =
+          open.side === 'BUY'
+            ? held.add(open.remainingQuantity)
+            : held.subtract(open.remainingQuantity);
     const wanted = desired.get(symbol) ?? Decimal.zero();
     const diff = wanted.subtract(held);
     const band = price.multiply(input.limitBandBps).divide(tenThousand, 12, 'HALF_EVEN');

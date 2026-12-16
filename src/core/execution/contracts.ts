@@ -34,18 +34,28 @@ export type ProviderOrderStatus =
   | 'done_for_day'
   | 'canceled'
   | 'expired'
-  | 'rejected';
+  | 'rejected'
+  | 'replaced'
+  | 'pending_cancel'
+  | 'pending_replace'
+  | 'pending_new'
+  | 'accepted_for_bidding'
+  | 'pending_review'
+  | 'stopped'
+  | 'suspended'
+  | 'calculated'
+  | 'held';
 export interface ProviderOrder {
   readonly id: string;
   readonly clientOrderId: string;
   readonly symbol: string;
-  readonly side: 'buy' | 'sell';
-  readonly quantity: string;
+  readonly side: 'buy' | 'sell' | null;
+  readonly quantity: string | null;
   readonly filledQuantity: string;
   readonly limitPrice: string | null;
   readonly averageFillPrice: string | null;
   readonly status: ProviderOrderStatus;
-  readonly submittedAt: string;
+  readonly submittedAt: string | null;
   readonly filledAt: string | null;
 }
 export type SubmissionState = 'SUBMITTING' | 'SUBMITTED' | 'NOT_SUBMITTED';
@@ -62,10 +72,12 @@ export interface ExecutionStore {
   persistAuthorized(request: ExecutionRequest, proposalJson: string): void;
   readRequest(requestId: string): StoredExecutionRequest | null;
   listRequests(states?: readonly SubmissionState[]): readonly StoredExecutionRequest[];
+  listActiveSubmitted(): readonly StoredExecutionRequest[];
   markSubmitted(requestId: string, providerOrderId: string, at: string): void;
   markNotSubmitted(requestId: string, at: string): void;
   appendOrderState(requestId: string, order: ProviderOrder, observedAt: string): void;
   acquireCycle(cycleId: string, now: string, leaseSeconds: string): boolean;
+  completedCycleExists(sessionDate: string): boolean;
   releaseCycle(cycleId: string): void;
   recordCycle(cycleId: string, at: string, record: Readonly<Record<string, unknown>>): void;
   exportRecords(): Readonly<Record<string, unknown>>;

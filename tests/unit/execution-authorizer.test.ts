@@ -95,6 +95,7 @@ describe('deterministic execution authorizer', () => {
   it.each([
     ['DECISION_MISSING', { decision: null }],
     ['DECISION_INVALID', { decision: { ...stored(), recordHash: 'bad' } }],
+    ['DECISION_INVALID', { decision: stored({ snapshotJson: '{}', snapshotDigest: 'tampered' }) }],
     [
       'DECISION_REJECTED',
       { decision: stored({ outcome: 'REJECTED', reasons: ['RISK_NOT_ARMED'] }) },
@@ -102,10 +103,21 @@ describe('deterministic execution authorizer', () => {
     ['PROPOSAL_MISMATCH', { decision: stored({ proposalJson: '{}' }) }],
     ['POLICY_MISMATCH', { configHash: 'other' }],
     ['AUTHORIZATION_STALE', { now: '2026-12-15T15:00:31Z' }],
+    ['AUTHORIZATION_STALE', { decision: stored({ decidedAt: '2026-12-15T15:00:11Z' }) }],
     ['DUPLICATE_REQUEST', { requestExists: true }],
     ['MODE_NOT_PAPER', { mode: 'LIVE' }],
     ['TRADING_STOPPED', { stopped: true }],
   ] as const)('refuses %s', (reason, override) => {
     expect(authorizeExecution(input(override))).toEqual({ outcome: 'REFUSED', reason });
+  });
+  it('refuses missing proposal attribution after verifying the matching decision', () => {
+    const unattributed = { ...proposal, strategyId: '' as TradeProposalV2['strategyId'] };
+    const matching = stored({
+      proposalJson: canonicalJson(unattributed as unknown as CanonicalValue),
+    });
+    expect(authorizeExecution(input({ proposal: unattributed, decision: matching }))).toEqual({
+      outcome: 'REFUSED',
+      reason: 'ATTRIBUTION_MISSING',
+    });
   });
 });

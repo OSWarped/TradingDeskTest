@@ -22,6 +22,7 @@ import type { RiskManagement } from './risk-management.js';
 
 export type CycleRefusal =
   | 'LOCK_HELD'
+  | 'ALREADY_COMPLETED'
   | 'TRADING_STOPPED'
   | 'RISK_UNAVAILABLE'
   | 'MARKET_CLOSED'
@@ -41,9 +42,9 @@ export interface TradingCycleInput {
   readonly openOrders: readonly {
     readonly clientOrderId: string;
     readonly symbol: string;
-    readonly side: 'BUY' | 'SELL';
-    readonly quantity: string;
-    readonly limitPrice: string;
+    readonly side: 'BUY' | 'SELL' | null;
+    readonly quantity: string | null;
+    readonly limitPrice: string | null;
   }[];
   readonly latestTrade: StockTrade;
   readonly clock: MarketClock;
@@ -63,6 +64,20 @@ export interface TradingCycleOptions {
   readonly submit: (requestId: string) => Promise<ProviderOrder>;
   readonly reconcileSubmitting: () => Promise<void>;
   readonly refreshSubmitted: () => Promise<readonly ProviderOrder[]>;
+  readonly refreshState: () => Promise<{
+    readonly account: AccountSummary;
+    readonly positions: readonly PortfolioPosition[];
+    readonly openOrders: TradingCycleInput['openOrders'];
+    readonly latestTrade: StockTrade;
+    readonly clock: MarketClock;
+  }>;
+  readonly expectedQuantity: (symbol: string) => string;
+  /**
+   * Sets the instant the M04 risk service evaluates at. The cycle calls it with
+   * the post-reconcile snapshot clock, so the risk inputs are never ahead of the
+   * evaluation instant (M06RR-01).
+   */
+  readonly setEvaluationTime: (instant: string) => void;
   readonly newId?: () => string;
 }
 
@@ -82,11 +97,15 @@ export function createTradingCycle(options: TradingCycleOptions) {
         reason,
         providerClock: { observedAt: input.clock.observedAt, nextClose: input.clock.nextClose },
         datasetHash: input.dataset.contentHash,
+        reasons: [...new Set(reasons)].sort(),
+        proposals: proposalRecords,
       });
       cycleRecorded = true;
       return refused(reason);
     };
     try {
+      if (options.store.completedCycleExists(input.sessionOpenAt.slice(0, 10)))
+        return fail('ALREADY_COMPLETED');
       if (options.store.isStopped()) return fail('TRADING_STOPPED');
       const riskState = options.riskState();
       if (options.risk.status().degraded || !riskState.armed || riskState.killSwitchLatched)
@@ -105,31 +124,68 @@ export function createTradingCycle(options: TradingCycleOptions) {
         return fail('OUTSIDE_WINDOW');
       await options.reconcileSubmitting();
       const providerOrders = await options.refreshSubmitted();
+      const snapshot = await options.refreshState();
+      options.setEvaluationTime(snapshot.clock.observedAt);
+      const freshNow = parseInstant(snapshot.clock.observedAt);
+      const freshClose = parseInstant(snapshot.clock.nextClose);
+      if (!snapshot.clock.isOpen) return fail('MARKET_CLOSED');
+      if (
+        freshNow === null ||
+        freshClose === null ||
+        freshNow < open + secondsToNanos(BigInt(options.openDelayMinutes) * 60n) ||
+        freshNow > freshClose - secondsToNanos(BigInt(options.closeGuardMinutes) * 60n)
+      )
+        return fail('OUTSIDE_WINDOW');
       const comparison = compareStrategyPosition(
         'SPY',
-        input.expectedStrategyQuantity,
-        input.positions,
-        input.openOrders.map((order) => order.clientOrderId),
+        options.expectedQuantity('SPY'),
+        snapshot.positions,
+        snapshot.openOrders.map((order) => order.clientOrderId),
       );
       if (comparison.outcome === 'MISMATCH') return fail(comparison.reason);
+      if (
+        snapshot.openOrders.some(
+          (order) =>
+            order.clientOrderId.startsWith('td6-') &&
+            (order.limitPrice === null || order.quantity === null || order.side === null),
+        )
+      )
+        return fail('RECONCILE_MISMATCH');
       const strategy = trendStrategy('SPY', '100');
       const view = new BarView(input.dataset, input.dataset.calendar.length - 1);
       const decision = strategy.decide(view);
       if (decision === null) return fail('NO_SIGNAL');
       const weights = validateTargets(decision.weights, input.dataset.content.symbols);
       const holdings = new Map(
-        input.positions
+        snapshot.positions
           .filter((p) => p.symbol === 'SPY')
           .map((p) => [p.symbol, Decimal.parse(p.quantity)]),
       );
       const orders = liveTargetOrders({
         weights,
         policy: options.policy,
-        equity: Decimal.parse(input.account.equity),
+        equity: Decimal.parse(snapshot.account.equity),
         budget: Decimal.parse(options.strategyBudgetUsd),
-        cash: Decimal.parse(input.account.cash),
+        cash: Decimal.parse(snapshot.account.cash),
         holdings,
-        referencePrices: new Map([['SPY', Decimal.parse(input.latestTrade.tradePrice)]]),
+        openOrders: snapshot.openOrders
+          .filter(
+            (
+              order,
+            ): order is typeof order & {
+              readonly side: 'BUY' | 'SELL';
+              readonly quantity: string;
+            } =>
+              order.clientOrderId.startsWith('td6-') &&
+              order.side !== null &&
+              order.quantity !== null,
+          )
+          .map((order) => ({
+            symbol: order.symbol,
+            side: order.side,
+            remainingQuantity: Decimal.parse(order.quantity),
+          })),
+        referencePrices: new Map([['SPY', Decimal.parse(snapshot.latestTrade.tradePrice)]]),
         limitBandBps: Decimal.parse(options.limitBandBps),
       });
       const initiatingEventId = digest({
@@ -149,26 +205,40 @@ export function createTradingCycle(options: TradingCycleOptions) {
           strategyId: strategy.id as TradeProposalV2['strategyId'],
           initiatingEventId: initiatingEventId as TradeProposalV2['initiatingEventId'],
           correlationId: cycleId as TradeProposalV2['correlationId'],
-          createdAt: input.now,
+          createdAt: snapshot.clock.observedAt,
           orderType: 'LIMIT',
           limitPrice: order.limitPrice,
           timeInForce: 'DAY',
         };
         const riskInputs: RiskMarketInputs = {
-          account: { asOf: input.now, summary: input.account },
-          positions: { asOf: input.now, items: input.positions },
+          account: { asOf: snapshot.clock.observedAt, summary: snapshot.account },
+          positions: { asOf: snapshot.clock.observedAt, items: snapshot.positions },
           openOrders: {
-            asOf: input.now,
-            items: input.openOrders.map((o) => ({
-              symbol: o.symbol,
-              side: o.side,
-              orderType: 'LIMIT',
-              remainingQuantity: o.quantity,
-              limitPrice: o.limitPrice,
-            })),
+            asOf: snapshot.clock.observedAt,
+            items: snapshot.openOrders
+              .filter(
+                (
+                  o,
+                ): o is typeof o & {
+                  readonly side: 'BUY' | 'SELL';
+                  readonly quantity: string;
+                  readonly limitPrice: string;
+                } => o.side !== null && o.quantity !== null && o.limitPrice !== null,
+              )
+              .map((o) => ({
+                symbol: o.symbol,
+                side: o.side,
+                orderType: 'LIMIT',
+                remainingQuantity: o.quantity,
+                limitPrice: o.limitPrice,
+              })),
           },
-          marketData: { symbol: 'SPY', kind: 'TRADE', observedAt: input.latestTrade.observedAt },
-          clock: input.clock,
+          marketData: {
+            symbol: 'SPY',
+            kind: 'TRADE',
+            observedAt: snapshot.latestTrade.observedAt,
+          },
+          clock: snapshot.clock,
         };
         const riskDecision = options.risk.evaluate(proposal, riskInputs);
         if (riskDecision.outcome !== 'APPROVED' || !riskDecision.recorded) {
@@ -179,7 +249,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
             outcome: riskDecision.outcome,
             reasons: riskDecision.reasons,
           });
-          continue;
+          return fail('AUTHORIZATION_REFUSED');
         }
         const authorization = authorizeExecution(
           {
@@ -190,7 +260,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
             mode: 'PAPER',
             stopped: options.store.isStopped(),
             requestExists: options.store.requestExistsForDecision(riskDecision.decisionRecordId),
-            now: input.now,
+            now: snapshot.clock.observedAt,
             maxAgeSeconds: options.authorizationMaxAgeSeconds,
           },
           newId,
@@ -203,7 +273,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
             outcome: 'AUTHORIZATION_REFUSED',
             reasons: [authorization.reason],
           });
-          continue;
+          return fail('AUTHORIZATION_REFUSED');
         }
         options.store.persistAuthorized(
           authorization.request,
@@ -223,9 +293,9 @@ export function createTradingCycle(options: TradingCycleOptions) {
       const record = {
         outcome: 'COMPLETED',
         providerClock: {
-          observedAt: input.clock.observedAt,
-          nextOpen: input.clock.nextOpen,
-          nextClose: input.clock.nextClose,
+          observedAt: snapshot.clock.observedAt,
+          nextOpen: snapshot.clock.nextOpen,
+          nextClose: snapshot.clock.nextClose,
         },
         datasetHash: input.dataset.contentHash,
         strategy: { id: strategy.id, version: strategy.version, parameters: strategy.parameters },
@@ -241,10 +311,11 @@ export function createTradingCycle(options: TradingCycleOptions) {
           foreignSymbols: comparison.foreignSymbols,
         },
         accountSnapshot: {
-          equity: input.account.equity,
-          cash: input.account.cash,
-          portfolioValue: input.account.portfolioValue,
+          equity: snapshot.account.equity,
+          cash: snapshot.account.cash,
+          portfolioValue: snapshot.account.portfolioValue,
         },
+        referencePrice: snapshot.latestTrade.tradePrice,
         spyClose: finalBar?.close.toString() ?? null,
         orders: String(orders.length),
         submitted: String(submitted),

@@ -13,7 +13,9 @@ The pure M06 authorizer accepts a proposal only after the M04 decision is read b
 
 The resulting `ExecutionRequest` is persisted as `SUBMITTING` before any provider call. Its client order id is `td6-` plus the first 40 hexadecimal characters of SHA-256 of the decision id. The submitter accepts only a request read back from the execution store. It never accepts a bare proposal or decision.
 
-Only `https://paper-api.alpaca.markets` is constructible for orders. The fixed body contains symbol, whole-share quantity, side, `limit`, `day`, cent limit price and client order id. Redirects and non-paper credential prefixes are refused. POST is never retried. An uncertain submission remains `SUBMITTING`; reconciliation queries by client order id and either records the found order, records definite non-submission, or fails closed.
+Only `https://paper-api.alpaca.markets` is constructible for orders. The fixed body contains symbol, whole-share quantity, side, `limit`, `day`, cent limit price and client order id. Redirects and non-paper credential prefixes are refused. POST is never retried. An uncertain submission remains `SUBMITTING`; reconciliation queries by client order id and either records the found order, records definite non-submission (only on a 404), or fails closed on any other response.
+
+Listing open orders is permissive for foreign orders (any bounded printable symbol, nullable quantity, side, limit and submission time) so they can be classified and refused as `FOREIGN_ORDER`; orders carrying this system's `td6-` prefix are validated strictly. A full page of 500 open orders fails closed. The M04 evaluation instant is the post-reconcile snapshot clock, so risk inputs are never ahead of it.
 
 ## Consequences
 

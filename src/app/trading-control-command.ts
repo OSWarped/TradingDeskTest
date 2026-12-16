@@ -4,6 +4,8 @@ import type { ExecutionStore, PaperOrderPort } from '../core/execution/contracts
 import { canonicalJson, type CanonicalValue } from '../core/risk/canonical.js';
 import { validateBacktestPath } from '../config/backtest-paths.js';
 import { createTradingSubmitter } from './trading-submitter.js';
+import type { PortfolioPosition } from '../core/contracts/provider-readers.js';
+import { compareStrategyPosition } from '../core/execution/reconcile.js';
 
 export interface TradeControlIo {
   readonly write: (line: string) => void;
@@ -47,6 +49,7 @@ export async function runTradeControl(
   args: readonly string[],
   store: ExecutionStore,
   orders: PaperOrderPort,
+  readPositions: () => Promise<readonly PortfolioPosition[]>,
   io: TradeControlIo,
 ): Promise<number> {
   const parsed = parse(args);
@@ -61,11 +64,23 @@ export async function runTradeControl(
       const submitter = createTradingSubmitter(store, orders, io.now);
       await submitter.reconcileSubmitting();
       const reconciled = await submitter.refreshSubmitted();
+      const [positions, open] = await Promise.all([readPositions(), orders.list('open')]);
+      const comparison = compareStrategyPosition(
+        'SPY',
+        store.expectedQuantity('SPY'),
+        positions,
+        open.map((order) => order.clientOrderId),
+      );
+      if (comparison.outcome === 'MISMATCH') {
+        io.write(JSON.stringify({ error: 'Trade status failed', category: comparison.reason }));
+        return 1;
+      }
       io.write(
         JSON.stringify({
           stopped: store.isStopped(),
           requests: String(store.listRequests().length),
           reconciled: String(reconciled.length),
+          foreignSymbols: String(comparison.foreignSymbols.length),
         }),
       );
       return 0;

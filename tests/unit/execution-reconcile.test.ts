@@ -31,4 +31,22 @@ describe('execution reconciliation', () => {
       reason: 'FOREIGN_ORDER',
     });
   });
+  it('fails closed on a short strategy position', () => {
+    expect(
+      compareStrategyPosition(
+        'SPY',
+        '0',
+        [{ ...position('SPY', '0'), side: 'short' as const }],
+        [],
+      ),
+    ).toEqual({ outcome: 'MISMATCH', reason: 'RECONCILE_MISMATCH' });
+    expect(
+      compareStrategyPosition(
+        'SPY',
+        '5',
+        [{ ...position('SPY', '5'), side: 'short' as const }],
+        [],
+      ),
+    ).toEqual({ outcome: 'MISMATCH', reason: 'RECONCILE_MISMATCH' });
+  });
 });
