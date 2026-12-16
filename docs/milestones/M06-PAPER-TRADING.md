@@ -77,7 +77,7 @@ On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items ab
 
 ## Entry-point test follow-up (M06R2-01)
 
-On 2026-12-16, at the owner's request, the wiring in `src/trade-cycle.ts` and `src/trade-control.ts` moved into injectable application functions so it can be tested without a network: `runTradeCycleCommand` and `mapOpenOrders` in `src/app/trade-cycle-command.ts`, and `runTradeControlCommand` and `brokeragePositions` in `src/app/trading-control-command.ts`. The entry points now only load configuration, open the stores, compose the real providers and set the exit code. On every success path the provider calls, their order and grouping, the guards, the exit codes and the output are unchanged. Error paths changed slightly: `trade:cycle` now closes its stores when construction or provider disposal fails (previously they stayed open until exit; `trade:control` already closed its store), and with a non-`PK` key `trade:control` now fails after the reader transport is created but before it is initialized, and no longer disposes it. No package dependency, limit, endpoint or schema changes.
+On 2026-12-16, at the owner's request, the wiring in `src/trade-cycle.ts` and `src/trade-control.ts` moved into injectable application functions so it can be tested without a network: `runTradeCycleCommand` and `mapOpenOrders` in `src/app/trade-cycle-command.ts`, and `runTradeControlCommand` and `brokeragePositions` in `src/app/trading-control-command.ts`. The entry points now only load configuration, open the stores, compose the real providers and set the exit code. On every success path the provider calls, their order and grouping, the guards, the exit codes and the output are unchanged. Error paths changed slightly: `trade:cycle` now closes its stores when construction or provider disposal fails, and `trade:control` closes its store when provider disposal fails (previously those stores stayed open until exit); and with a non-`PK` key `trade:control` now fails after the reader transport is created but before it is initialized, and no longer disposes it. No package dependency, limit, endpoint or schema changes.
 
 New tests run the cycle command end to end against a real temporary execution store and the real M04 risk service, with only Alpaca faked. They cover:
 
@@ -117,15 +117,30 @@ All six targeted mutations for this follow-up are caught. Gate: 819 passed / 100
 - **C9R-03 (Low).** No test caught a fresh snapshot that kept the first read's latest trade, account blocked flags or non-SPY positions.
 - **C9R-04 to C9R-06 (Info).** Replacing the evaluation time with wall time in the entry file is still not caught (part of A0R-01). `TradingCycleInput` still carries four first-read fields the cycle never reads. This record did not yet name `c9d93bd`.
 
-**Third follow-up for the `c9d93bd` findings.**
+**Third follow-up for the `c9d93bd` findings (`a2f64da`).**
 
 - **C9R-01 (closed).** The command again validates the stored order history before the cycle runs. A corrupt record fails the command as a store error, with no result line or cycle record, even when the market is closed.
 - **C9R-02 and C9R-06 (closed).** The error-path wording above is corrected, and this record names `c9d93bd` and its review.
-- **C9R-03 (closed).** New tests prove the command passes the fresh latest trade (the recorded reference price), fresh account blocked flags (a block that appears only in the fresh read is refused) and fresh non-SPY positions (reported as foreign symbols).
+- **C9R-03 (closed for the price, `tradingBlocked` and non-SPY positions).** New tests prove the command passes the fresh latest trade price (the recorded reference price), a fresh `tradingBlocked` flag (a block that appears only in the fresh read is refused) and fresh non-SPY positions (reported as foreign symbols). The `accountBlocked` flag and the trade's timestamp were covered only by the final commit below.
 - **C9R-04 (open, with A0R-01).** The entry files remain untested.
 - **C9R-05 (deferred).** Removing the unused first-read inputs would change which provider reads happen, so it is left for a later change.
 
-All four targeted mutations for this follow-up are caught.
+All four targeted mutations for this follow-up are caught. Gate: 823 passed / 100 skipped.
+
+**Independent review of `a2f64da` (2026-12-16).** It returned `A2F64DA_VERIFIED_WITH_NON_BLOCKING_FINDINGS`, and `MERGE_RECOMMENDED_WITH_NOTES` for the whole branch `71f473c..a2f64da`: on success paths the scheduled `trade:cycle` behaves exactly as on `main`, and nothing blocks the merge. The gate reproduced 823 passed / 100 skipped; two earlier runs failed only on 5 s timeouts in untouched test files under heavy machine load (A0R-08). Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\entrypoint-review\A2F64DA-INDEPENDENT-REVIEW.md`. Its findings:
+
+- **A2R-01 (Low).** The error-path sentence above wrongly said `trade:control` already closed its store when provider disposal failed.
+- **A2R-02 (Low).** Only `tradingBlocked` was proven to come from the fresh read; a stale `accountBlocked` went unnoticed.
+- **A2R-03 (Info).** The blocked test did not pin the `ACCOUNT_BLOCKED` reason, and a fresh trade carrying the first read's timestamp went unnoticed.
+- **A2R-04 (Info).** This record did not give the third follow-up's gate or review.
+
+**Final tests-and-docs commit for the `a2f64da` findings.** No application code changed.
+
+- **A2R-01 and A2R-04 (closed).** The error-path sentence above is corrected, and this record gives the third follow-up's gate and review.
+- **A2R-02 and A2R-03 (closed).** The blocked test runs for both `tradingBlocked` and `accountBlocked` and asserts the `ACCOUNT_BLOCKED` reason. A new test gives the first read a two-minute-old trade, so the cycle completes only if it ages the reference trade by the fresh read.
+- **Still open.** The entry files remain untested (A0R-01, C9R-04). Removing the unused first-read inputs is deferred (C9R-05).
+
+All 25 targeted mutations across the branch are caught, including the review's M1 (stale `accountBlocked`) and M3 (stale trade timestamp).
 
 ## Amendment 01: scheduled cycle (SCHED E2)
 

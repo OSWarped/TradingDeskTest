@@ -494,12 +494,34 @@ describe('trade:cycle command follow-up (C9R-01, C9R-03)', () => {
     }
   });
 
-  it('refuses when only the fresh account read is blocked from trading', async () => {
-    const h = harness({ accounts: [account, { ...account, tradingBlocked: true }] });
+  it.each(['tradingBlocked', 'accountBlocked'] as const)(
+    'refuses with ACCOUNT_BLOCKED when only the fresh account read has %s',
+    async (flag) => {
+      const h = harness({ accounts: [account, { ...account, [flag]: true }] });
+      try {
+        await expect(h.run()).resolves.toBe(1);
+        expect(JSON.parse(h.lines[0] ?? '')).toEqual({
+          outcome: 'REFUSED',
+          reason: 'AUTHORIZATION_REFUSED',
+        });
+        expect(recorded(h)).toMatchObject({ reasons: ['ACCOUNT_BLOCKED'] });
+        expect(h.submit).not.toHaveBeenCalled();
+      } finally {
+        h.close();
+      }
+    },
+  );
+
+  it('ages the reference trade by the fresh read, not the first read', async () => {
+    // The first-read trade is two minutes old: past M04's 60 s market-data
+    // limit if the cycle used its timestamp. The fresh trade is current.
+    const stale = '2026-12-15T14:58:00Z';
+    const h = harness({
+      latestTrade: (call) => (call === 0 ? trade(stale) : trade(FRESH)),
+    });
     try {
-      await expect(h.run()).resolves.toBe(1);
-      expect(JSON.parse(h.lines[0] ?? '')).toMatchObject({ outcome: 'REFUSED' });
-      expect(h.submit).not.toHaveBeenCalled();
+      await expect(h.run()).resolves.toBe(0);
+      expect(h.submit).toHaveBeenCalledTimes(1);
     } finally {
       h.close();
     }
