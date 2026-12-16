@@ -4,7 +4,9 @@ import type { ExecutionStore, PaperOrderPort } from '../core/execution/contracts
 import { canonicalJson, type CanonicalValue } from '../core/risk/canonical.js';
 import { validateBacktestPath } from '../config/backtest-paths.js';
 import { createTradingSubmitter } from './trading-submitter.js';
-import type { PortfolioPosition } from '../core/contracts/provider-readers.js';
+import type { BrokerageReader, PortfolioPosition } from '../core/contracts/provider-readers.js';
+import { ConfigurationError } from '../config/config.js';
+import type { ReadProviders } from './composition-root.js';
 import { compareStrategyPosition } from '../core/execution/reconcile.js';
 
 export interface TradeControlIo {
@@ -118,5 +120,35 @@ export async function runTradeControl(
         : 'unknown';
     io.write(JSON.stringify({ error: 'Trade control failed', category }));
     return 1;
+  }
+}
+
+/**
+ * Only trade:status reads positions. Stop, resume and export must keep working
+ * without the brokerage reader, so the owner's stop control never depends on it
+ * (M06RR-04). The reader is therefore resolved lazily, per call.
+ */
+export function brokeragePositions(
+  brokerage: BrokerageReader | undefined,
+): () => Promise<readonly PortfolioPosition[]> {
+  return () =>
+    brokerage
+      ? brokerage.getPositions()
+      : Promise.reject(new ConfigurationError('Alpaca paper brokerage provider is required'));
+}
+
+/** Runs one owner trade-control command inside the provider resource lifecycle. */
+export async function runTradeControlCommand(
+  args: readonly string[],
+  store: ExecutionStore,
+  orders: PaperOrderPort,
+  providers: Pick<ReadProviders, 'brokerage' | 'resource'>,
+  io: TradeControlIo,
+): Promise<number> {
+  await providers.resource?.initialize();
+  try {
+    return await runTradeControl(args, store, orders, brokeragePositions(providers.brokerage), io);
+  } finally {
+    await providers.resource?.dispose();
   }
 }

@@ -57,7 +57,7 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 
 **Known minor items (not fixed):**
 
-- **M06R2-01.** No test imports the `trade:cycle` or `trade:control` entry points, including the line that wires the evaluation time and the exit-code mapping. A few other mutations still survive: sizing from the first-read cash, the store's `expectedQuantity` validation, the `cycle_records` retention trigger, and dropping the caller's abort signal.
+- **M06R2-01.** Addressed by the entry-point test follow-up below; awaiting independent review.
 - **M06R2-03.** The latest trade and the clock are read in parallel. If the trade's timestamp is more than 2 s ahead of the clock, M04 refuses the proposal (`INPUT_INVALID`) and that day's cycle places no order. This fails closed.
 - **M06R2-04.**
   - The 30 s authorization freshness check measures an age of 0, because authorization runs at the same snapshot instant as the decision.
@@ -74,6 +74,29 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 ## Owner acceptance
 
 On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. At the owner's request M06 was later merged to `main`. Live trading remains out of scope.
+
+## Entry-point test follow-up (M06R2-01)
+
+On 2026-12-16, at the owner's request, the wiring in `src/trade-cycle.ts` and `src/trade-control.ts` moved into injectable application functions so it can be tested without a network: `runTradeCycleCommand` and `mapOpenOrders` in `src/app/trade-cycle-command.ts`, and `runTradeControlCommand` and `brokeragePositions` in `src/app/trading-control-command.ts`. The entry points now only load configuration, open the stores, compose the real providers and set the exit code. The provider calls, their order, the guards and the disposal order are unchanged. No dependency, limit, endpoint or schema changes.
+
+New tests run the cycle command end to end against a real temporary execution store and the real M04 risk service, with only Alpaca faked. They cover:
+
+- risk evaluated at the fresh snapshot clock;
+- exit code 0 only for `COMPLETED`;
+- one result line;
+- disposal on success, refusal and error;
+- a missing latest trade;
+- open-order mapping;
+- the control wrapper's lazy position reads and disposal.
+
+They also close the four surviving mutations listed under M06R2-01:
+
+- sizing from the first-read cash;
+- the store's `expectedQuantity` validation;
+- the `cycle_records` retention trigger;
+- dropping the caller's abort signal.
+
+All 14 targeted mutations are caught. Independent review is pending.
 
 ## Amendment 01: scheduled cycle (SCHED E2)
 

@@ -227,4 +227,43 @@ describe('execution store', () => {
     );
     expect(source).toContain('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL');
   });
+  it('refuses to total a stored order state without a filled quantity (M06R2-01)', () => {
+    const db = store();
+    db.persistAuthorized(request(), '{}');
+    db.close();
+    const raw = new DatabaseSync(lastPath);
+    try {
+      raw
+        .prepare(
+          'INSERT INTO order_events(request_id,observed_at,observed_at_ns,order_json) VALUES(?,?,?,?)',
+        )
+        .run('r1', '2026-12-15T15:00:02Z', 1_765_810_802_000_000_000n, '{"status":"new"}');
+    } finally {
+      raw.close();
+    }
+    const reopened = openExecutionStore({
+      path: lastPath,
+      maxBytes: 64 * 1024 * 1024,
+      retentionDays: 3650,
+    });
+    try {
+      expect(() => reopened.expectedQuantity('SPY')).toThrow('Execution store failure: state');
+    } finally {
+      reopened.close();
+    }
+  });
+  it('refuses to delete cycle records inside the retention window (M06R2-01)', () => {
+    const db = store();
+    db.recordCycle('c1', '2026-12-15T15:00:00Z', { outcome: 'COMPLETED' });
+    db.close();
+    const raw = new DatabaseSync(lastPath);
+    try {
+      expect(() => {
+        raw.exec("DELETE FROM cycle_records WHERE cycle_id='c1'");
+      }).toThrow(/EXECUTION_RETENTION_ONLY/);
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM cycle_records').get()).toEqual({ n: 1 });
+    } finally {
+      raw.close();
+    }
+  });
 });
