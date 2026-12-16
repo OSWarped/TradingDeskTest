@@ -56,7 +56,9 @@ export function mapOpenOrders(orders: readonly ProviderOrder[]): TradingCycleInp
 /**
  * Runs one `trade:cycle`: reads the provider state, runs the M06 cycle, writes
  * one JSON result line and returns the process exit code (0 only for COMPLETED).
- * Errors propagate to the caller after the provider and risk resources are disposed.
+ * Errors from the provider reads and the cycle propagate after both resources
+ * are disposed. Errors from `composeRisk`, `initialize` or the provider
+ * `dispose` propagate directly; the caller still closes its stores.
  */
 export async function runTradeCycleCommand(deps: TradeCycleCommandDependencies): Promise<number> {
   let evaluationNow = '1970-01-01T00:00:00.000Z';
@@ -121,7 +123,6 @@ export async function runTradeCycleCommand(deps: TradeCycleCommandDependencies):
       openOrders: mapOpenOrders(openOrders),
       latestTrade: trade,
       clock,
-      expectedStrategyQuantity: store.expectedQuantity('SPY'),
     });
     deps.write(JSON.stringify(result));
     return result.outcome === 'COMPLETED' ? 0 : 1;

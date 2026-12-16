@@ -14,9 +14,11 @@ import type {
   HistoricalBar,
   MarketClock,
   MarketDataReader,
+  PortfolioPosition,
   StockTrade,
 } from '../../src/core/contracts/provider-readers.js';
 import type { ExecutionRequest } from '../../src/core/domain/trading.js';
+import { clientOrderId } from '../../src/core/execution/authorizer.js';
 import type { PaperOrderPort, ProviderOrder } from '../../src/core/execution/contracts.js';
 import { openExecutionStore } from '../../src/infrastructure/execution/sqlite-execution-store.js';
 import {
@@ -124,8 +126,17 @@ interface Options {
   readonly clocks?: readonly MarketClock[];
   readonly latestTrade?: (call: number) => StockTrade | null;
   readonly getAccount?: () => Promise<AccountSummary>;
+  /** Per-read results; the last entry repeats. The second read is the fresh snapshot. */
+  readonly accounts?: readonly AccountSummary[];
+  readonly positions?: readonly (readonly PortfolioPosition[])[];
+  readonly openOrders?: readonly (readonly ProviderOrder[])[];
   readonly armed?: boolean;
 }
+const nth = <T>(values: readonly T[], call: number): T => {
+  const value = values[Math.min(call, values.length - 1)];
+  if (value === undefined) throw new Error('empty fixture sequence');
+  return value;
+};
 function harness(options: Options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'td-m06-command-'));
   roots.push(root);
@@ -157,10 +168,15 @@ function harness(options: Options = {}) {
   const clocks = options.clocks ?? [clock(FIRST), clock(FRESH)];
   let clockCalls = 0;
   let tradeCalls = 0;
+  let accountCalls = 0;
+  let positionCalls = 0;
+  let listCalls = 0;
   const brokerage: BrokerageReader = {
     provider: 'alpaca',
-    getAccount: options.getAccount ?? (() => Promise.resolve(account)),
-    getPositions: () => Promise.resolve([]),
+    getAccount:
+      options.getAccount ??
+      (() => Promise.resolve(nth(options.accounts ?? [account], accountCalls++))),
+    getPositions: () => Promise.resolve(nth(options.positions ?? [[]], positionCalls++)),
     getMarketClock: () =>
       Promise.resolve(clocks[Math.min(clockCalls++, clocks.length - 1)] ?? clock(FIRST)),
   };
@@ -180,7 +196,7 @@ function harness(options: Options = {}) {
   const orders: PaperOrderPort = {
     submit,
     findByClientOrderId: vi.fn(() => Promise.resolve(null)),
-    list: vi.fn(() => Promise.resolve([])),
+    list: vi.fn(() => Promise.resolve(nth(options.openOrders ?? [[]], listCalls++))),
     cancel: vi.fn(() => Promise.resolve()),
   };
   const providerResource = {
@@ -315,6 +331,106 @@ describe('trade:cycle command', () => {
       expect(h.lines).toEqual([]);
       expect(h.providerResource.dispose).toHaveBeenCalledTimes(1);
       expect(h.riskDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      h.close();
+    }
+  });
+});
+
+describe('trade:cycle command fresh snapshot (A0R-02, A0R-03)', () => {
+  const spy = (quantity: string): PortfolioPosition => ({
+    symbol: 'SPY',
+    quantity,
+    side: 'long',
+    averageEntryPrice: '200',
+    marketValue: '1000',
+    unrealizedProfitLoss: '0',
+  });
+  const cycleRecord = (h: ReturnType<typeof harness>) => {
+    const cycles = h.store.exportRecords().cycles as readonly { record_json: string }[];
+    expect(cycles).toHaveLength(1);
+    return JSON.parse(cycles[0]?.record_json ?? '{}') as Record<string, unknown>;
+  };
+
+  it('records the fresh account read, not the first read', async () => {
+    const fresh = { ...account, cash: '60000', equity: '99000', portfolioValue: '99000' };
+    const h = harness({ accounts: [account, fresh] });
+    try {
+      await expect(h.run()).resolves.toBe(0);
+      expect(cycleRecord(h)).toMatchObject({
+        accountSnapshot: { cash: '60000', equity: '99000', portfolioValue: '99000' },
+      });
+    } finally {
+      h.close();
+    }
+  });
+
+  it('reconciles against the fresh positions read, not the first read', async () => {
+    const h = harness({ positions: [[], [spy('5')]] });
+    try {
+      await expect(h.run()).resolves.toBe(1);
+      expect(JSON.parse(h.lines[0] ?? '')).toEqual({
+        outcome: 'REFUSED',
+        reason: 'RECONCILE_MISMATCH',
+      });
+      expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('refuses on a foreign order that appears only in the fresh open-orders read', async () => {
+    const h = harness({ openOrders: [[], [order({})]] });
+    try {
+      await expect(h.run()).resolves.toBe(1);
+      expect(JSON.parse(h.lines[0] ?? '')).toEqual({ outcome: 'REFUSED', reason: 'FOREIGN_ORDER' });
+      expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('reconciles a held position against the quantity the store recorded', async () => {
+    const h = harness({ positions: [[spy('5')]] });
+    // An earlier cycle's BUY of 5 SPY, filled.
+    const earlier: ExecutionRequest = {
+      id: 'earlier' as ExecutionRequest['id'],
+      proposalId: 'p0' as ExecutionRequest['proposalId'],
+      decisionRecordId: 'd0' as ExecutionRequest['decisionRecordId'],
+      strategyId: 'S-TREND' as ExecutionRequest['strategyId'],
+      initiatingEventId: 'e0' as ExecutionRequest['initiatingEventId'],
+      correlationId: 'c0' as ExecutionRequest['correlationId'],
+      portfolioId: 'paper-main' as ExecutionRequest['portfolioId'],
+      mode: 'PAPER',
+      authorizedAt: '2026-12-14T15:00:00Z',
+      clientOrderId: clientOrderId('d0'),
+      order: {
+        symbol: 'SPY',
+        side: 'BUY',
+        quantity: '5',
+        orderType: 'LIMIT',
+        limitPrice: '200',
+        timeInForce: 'DAY',
+      },
+    };
+    h.store.persistAuthorized(earlier, '{}');
+    h.store.markSubmitted('earlier', 'provider-0', '2026-12-14T15:00:01Z');
+    h.store.appendOrderState(
+      'earlier',
+      {
+        ...echo(earlier),
+        id: 'provider-0',
+        filledQuantity: '5',
+        averageFillPrice: '200',
+        status: 'filled',
+        filledAt: '2026-12-14T15:00:02Z',
+      },
+      '2026-12-14T15:00:02Z',
+    );
+    try {
+      expect(h.store.expectedQuantity('SPY')).toBe('5');
+      await expect(h.run()).resolves.toBe(0);
+      expect(JSON.parse(h.lines[0] ?? '')).toMatchObject({ outcome: 'COMPLETED' });
     } finally {
       h.close();
     }

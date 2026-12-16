@@ -82,7 +82,11 @@ export function composeRiskManagement(
   config: RiskConfig,
   application: ApplicationConfig,
   logger: ApplicationLogger,
-  now: () => string = () => new Date().toISOString(),
+  /**
+   * The instant the service evaluates at. Required: paper execution must pass
+   * the provider clock, never fall back to wall time (M06RR-01, A0R-01).
+   */
+  now: () => string,
 ) {
   return createRiskManagement({
     policy: config,

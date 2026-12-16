@@ -140,7 +140,6 @@ const input = {
     nextOpen: '2026-12-16T14:30:00Z',
     nextClose: '2026-12-15T21:00:00Z',
   },
-  expectedStrategyQuantity: '0',
 } as const;
 const roots: string[] = [];
 afterEach(() => {
