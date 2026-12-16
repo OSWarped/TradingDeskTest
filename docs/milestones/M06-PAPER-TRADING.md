@@ -1,10 +1,10 @@
 # Milestone 06 — autonomous paper trading
 
-**Status: OWNER-ACCEPTED 2026-12-15 AT `9349ec1`, WITH KNOWN MINOR ITEMS. Not merged to `main`.**
+**Status: OWNER-ACCEPTED 2026-12-15 AT `9349ec1`, WITH KNOWN MINOR ITEMS. Merged to `main`. SCHED amended to `E2` on 2026-12-15.**
 
 ## Authorized scope
 
-The owner authorized M06 on 2026-12-15 from `d3f7212` on `feature/m06-paper-trading`. It runs S-TREND on SPY with SMA100 through the recorded M04 risk decision, a separate deterministic execution authorization, a durable execution request and an idempotent Alpaca paper LIMIT/DAY order. It is owner-run once per trading day, at least 15 minutes after the open and 60 minutes before the close.
+The owner authorized M06 on 2026-12-15 from `d3f7212` on `feature/m06-paper-trading`. It runs S-TREND on SPY with SMA100 through the recorded M04 risk decision, a separate deterministic execution authorization, a durable execution request and an idempotent Alpaca paper LIMIT/DAY order. It runs once per trading day, at least 15 minutes after the open and 60 minutes before the close.
 
 The strategy sizes against at most $100,000. The owner may set the live M04 maximum position to 60%; no agent reads or edits `.env`. The allow-list and every other M04 rule remain unchanged. Latest IEX trade is the reference and the limit band is 50 bps. Unfilled DAY orders expire and the next cycle resizes from reconciled holdings.
 
@@ -73,4 +73,8 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 
 ## Owner acceptance
 
-On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. M06 is not merged to `main`; merging happens only at the owner's request. Live trading remains out of scope.
+On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. At the owner's request M06 was later merged to `main`. Live trading remains out of scope.
+
+## Amendment 01: scheduled cycle (SCHED E2)
+
+On 2026-12-15 the owner signed M06 Amendment 01, changing SCHED from `E1` (owner runs the cycle by hand) to `E2`. The owner may now create a Windows Task Scheduler task that runs the cycle on weekdays at 9:50 am New York time, following the [scheduled cycle runbook](../operations/SCHEDULED-TRADE-CYCLE.md). The amendment adds documentation only: no code, script, dependency or limit changes. No agent creates, enables or runs the task. Every cycle guard is unchanged; closed days, early or late runs and repeat runs are still refused. The owner checks status daily for at least the first four weeks and disables the task on `SUBMISSION_UNCERTAIN`, `RECONCILE_MISMATCH`, `FOREIGN_ORDER` or a latched kill switch. Disabling the task returns M06 to `E1`.
