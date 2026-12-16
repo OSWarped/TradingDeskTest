@@ -1,6 +1,6 @@
 # Milestone 06 — autonomous paper trading
 
-**Status: IMPLEMENTED; V1 COMPLETED; REMEDIATION INDEPENDENTLY REVERIFIED WITH NON-BLOCKING FINDINGS; AWAITING OWNER ACCEPTANCE.**
+**Status: OWNER-ACCEPTED 2026-12-15 AT `9349ec1`, WITH KNOWN MINOR ITEMS. Not merged to `main`.**
 
 ## Authorized scope
 
@@ -40,20 +40,20 @@ Tests use fake transports, injected times and temporary SQLite databases. They m
 
 The owner-observed V1 cycle completed on 2026-12-15 with no order required by the current signal; status reconciliation and canonical export succeeded. The first independent review returned `REMEDIATION_REQUIRED`. Remediation adds a durable same-session guard, pending-order-aware sizing, fresh post-reconcile snapshots, strict durable-request validation, bounded order I/O, full provider-status handling, position-aware status, terminal-order retirement, and expanded deterministic tests. The remediation quality gate passes 764 active tests across 50 files, with 100 existing opt-in tests skipped; all five isolated mutation probes are detected.
 
-**Second remediation (2026-12-16).** An independent review of that remediation returned `REMEDIATION_REQUIRED` with findings M06RR-01 to -07. The follow-up:
+**Second remediation (2026-12-15; dates in this record are America/Chicago).** An independent review of that remediation returned `REMEDIATION_REQUIRED` with findings M06RR-01 to -07. The follow-up:
 
 - **Evaluation time (M06RR-01, High).** The M04 risk service evaluated at the cycle's first clock read while its inputs came from the later post-reconcile snapshot, so any cycle where more than 2 s separated the reads was refused `INPUT_INVALID` and could never place an order. The cycle now sets the evaluation instant from the fresh snapshot clock before any proposal is evaluated. A test with the real M04 service and a 3 s gap now submits; it fails without the fix.
 - **Order discovery (M06RR-02).** Listing accepts any bounded printable symbol (options, crypto) and a null submission time for foreign orders, so they are classified as `FOREIGN_ORDER` and `trade:stop` can still cancel this system's orders. Orders with the `td6-` prefix are still validated strictly, and a full page of 500 open orders fails closed instead of being truncated.
 - **Tests (M06RR-03).** New or replaced tests cover a definite 404 versus any other lookup failure, the response byte cap and request deadline (the earlier tests passed without them), submission failure, reconcile ordering, a stop set during reconciliation, incomplete own orders, the B1 budget, short positions, the same-session store query, the journal and sync settings, one request per decision, append-only cycles, resume without confirmation, and non-SUBMITTING submission.
-- **Owner controls (M06RR-04).** `trade:stop`, `trade:resume` and `trade:export` no longer require the brokerage reader; only `trade:status` reads positions.
+- **Owner controls (M06RR-04).** `trade:stop`, `trade:resume` and `trade:export` no longer require the brokerage reader; only `trade:status` reads positions. They still need the paper credentials, so `trade:control` refuses to start (before setting the stop flag) when no provider is configured as `ALPACA`.
 - **Documentation (M06RR-05).** The backtest caveats above.
 - **Probe script (M06RR-06).** The broken-variant probe script was moved out of the repository into the evidence folder (`td-m06-evidence\probes`), and the `eslint.config.js` change that ignored it was reverted.
 
 The second-remediation gate passed with 791 tests passed and 100 existing opt-in tests skipped.
 
-**Independent reverification of the second remediation (2026-12-16).** It returned `M06R2_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: M06RR-01 to -06 are closed, the gate passed with 791 passed / 100 skipped, and every §4.2 broken variant is still detected. End to end with the real M04 service, cycles with 3 s and 20 s between the clock reads each submitted one order. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\remediation2-review\M06-REMEDIATION2-INDEPENDENT-REVIEW.md`.
+**Independent reverification of the second remediation (2026-12-15).** It returned `M06R2_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: M06RR-01 to -06 are closed, the gate passed with 791 passed / 100 skipped, and every §4.2 broken variant is still detected. End to end with the real M04 service, cycles with 3 s and 20 s between the clock reads each submitted one order. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\remediation2-review\M06-REMEDIATION2-INDEPENDENT-REVIEW.md`.
 
-**Follow-up for M06R2-02 (2026-12-16).** Listing now also accepts foreign orders with an empty symbol or side (as multi-leg option orders can report), a client id containing spaces, or no filled quantity, so `trade:stop` can still cancel this system's orders while they are open. Orders with the `td6-` prefix remain strictly validated, including the filled quantity. Gate: 791 passed / 100 skipped (existing tests were extended; no test cases were added).
+**Follow-up for M06R2-02 (2026-12-15), committed with the remediation as `9349ec1`.** Listing now also accepts foreign orders with an empty symbol or side (as multi-leg option orders can report), a client id containing spaces, or no filled quantity, so `trade:stop` can still cancel this system's orders while they are open. Orders with the `td6-` prefix remain strictly validated, including the filled quantity. Gate: 791 passed / 100 skipped (existing tests were extended; no test cases were added).
 
 **Known minor items (not fixed):**
 
@@ -69,4 +69,8 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
   - Provider reads happen before the preflight checks.
   - Buy affordability uses account-wide cash.
 
-This record does not mark owner acceptance.
+**Independent review of the M06R2-02 follow-up (2026-12-15).** It returned `M06R2F_VERIFIED_WITH_NON_BLOCKING_FINDINGS` on `9349ec1`: exactly the claimed five files changed, the gate passed with 791 passed / 100 skipped, and all eight mutations of the follow-up were caught. Its three Info findings: a manually created order with a malformed `td6-` id makes `trade:stop` cancel nothing and exit 1 (the stop flag is still set; this predates the follow-up), and two record and commit-message wording points corrected here. The `9349ec1` commit message cites the second reverification without noting that it preceded the M06R2-02 follow-up; this record is the accurate account. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\remediation3-review\M06R2-02-FOLLOWUP-REVIEW.md`.
+
+## Owner acceptance
+
+On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. M06 is not merged to `main`; merging happens only at the owner's request. Live trading remains out of scope.

@@ -1,6 +1,6 @@
 # ADR 0018: deterministic paper execution authorization
 
-- Status: Proposed (M06 implementation)
+- Status: Accepted (M06 owner acceptance 2026-12-15 at `9349ec1`)
 - Date: 2026-12-15
 
 ## Context
