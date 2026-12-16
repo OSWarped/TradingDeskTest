@@ -57,7 +57,7 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 
 **Known minor items (not fixed):**
 
-- **M06R2-01.** No test imports the `trade:cycle` or `trade:control` entry points, including the line that wires the evaluation time and the exit-code mapping. A few other mutations still survive: sizing from the first-read cash, the store's `expectedQuantity` validation, the `cycle_records` retention trigger, and dropping the caller's abort signal.
+- **M06R2-01.** Addressed by the entry-point test follow-up below, except that the two entry files themselves are still imported by no test (A0R-01, partly closed).
 - **M06R2-03.** The latest trade and the clock are read in parallel. If the trade's timestamp is more than 2 s ahead of the clock, M04 refuses the proposal (`INPUT_INVALID`) and that day's cycle places no order. This fails closed.
 - **M06R2-04.**
   - The 30 s authorization freshness check measures an age of 0, because authorization runs at the same snapshot instant as the decision.
@@ -74,6 +74,41 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 ## Owner acceptance
 
 On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. At the owner's request M06 was later merged to `main`. Live trading remains out of scope.
+
+## Entry-point test follow-up (M06R2-01)
+
+On 2026-12-16, at the owner's request, the wiring in `src/trade-cycle.ts` and `src/trade-control.ts` moved into injectable application functions so it can be tested without a network: `runTradeCycleCommand` and `mapOpenOrders` in `src/app/trade-cycle-command.ts`, and `runTradeControlCommand` and `brokeragePositions` in `src/app/trading-control-command.ts`. The entry points now only load configuration, open the stores, compose the real providers and set the exit code. On every success path the provider calls, their order and grouping, the guards, the exit codes and the output are unchanged. Error paths changed slightly: the entry points now close their stores when construction or provider disposal fails (previously leaked until exit), and with a non-`PK` key `trade:control` exits before the reader transport is created rather than disposing it. No package dependency, limit, endpoint or schema changes.
+
+New tests run the cycle command end to end against a real temporary execution store and the real M04 risk service, with only Alpaca faked. They cover:
+
+- risk evaluated at the fresh snapshot clock;
+- exit code 0 only for `COMPLETED`;
+- one result line;
+- disposal on success, refusal and error;
+- a missing latest trade;
+- open-order mapping;
+- the control wrapper's lazy position reads and disposal.
+
+They also close the four surviving mutations listed under M06R2-01:
+
+- sizing from the first-read cash;
+- the store's `expectedQuantity` validation;
+- the `cycle_records` retention trigger;
+- dropping the caller's abort signal.
+
+All 14 targeted mutations are caught (`a0a543d`).
+
+**Independent review of `a0a543d` (2026-12-16).** It returned `A0A543D_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: the gate reproduced 815 passed / 100 skipped, all 14 claimed mutations were caught, and no behavioural change was found on any success path. Of 11 further mutations, 9 survived. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\entrypoint-review\A0A543D-INDEPENDENT-REVIEW.md`.
+
+**Second follow-up for the review findings.**
+
+- **A0R-01 (partly closed).** `composeRiskManagement` now requires its evaluation-time argument, so deleting it in `src/trade-cycle.ts` is a type error instead of a silent fall-back to wall time. The entry files are still imported by no test, so a `trade:control` that stops passing the brokerage reader, or a cycle entry that stops closing its store, would still go unnoticed. That remains open.
+- **A0R-02 (closed).** The fake provider now returns different data on its second read. New tests prove that the command passes the fresh account, positions and open orders to the cycle.
+- **A0R-03 (closed by removal).** `TradingCycleInput.expectedStrategyQuantity` was never read; the cycle reconciles through `options.expectedQuantity`. The dead field is removed. A new test reconciles a held position against the quantity the store recorded, which catches a hard-coded expected quantity.
+- **A0R-06 and A0R-07 (closed).** The wording above and the `runTradeCycleCommand` comment now describe the error paths accurately.
+- **A0R-04, A0R-05, A0R-08 and A0R-09.** Informational; no change.
+
+All six targeted mutations for this follow-up are caught.
 
 ## Amendment 01: scheduled cycle (SCHED E2)
 

@@ -181,7 +181,6 @@ function desk() {
       now,
       sessionOpenAt: `${date}T14:30:00Z`,
       dataset: options.signal === 'cash' ? falling : rising,
-      expectedStrategyQuantity: held,
     });
     return { result, orders: orders.slice(placed), held: store.expectedQuantity('SPY') };
   }

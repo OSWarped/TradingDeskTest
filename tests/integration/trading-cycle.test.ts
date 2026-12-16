@@ -16,6 +16,7 @@ import type { StoredDecision } from '../../src/core/risk/contracts.js';
 import { canonicalJson, digest, type CanonicalValue } from '../../src/core/risk/canonical.js';
 import type { TradeProposalV2 } from '../../src/core/domain/trading.js';
 import { dataset, flat, policy } from '../support/backtest-fixtures.js';
+import { Decimal } from '../../src/core/money/decimal.js';
 
 const data = dataset({ SPY: Array.from({ length: 120 }, (_, index) => flat(String(100 + index))) });
 const fallingData = dataset({
@@ -141,7 +142,6 @@ const input = {
     nextOpen: '2026-12-16T14:30:00Z',
     nextClose: '2026-12-15T21:00:00Z',
   },
-  expectedStrategyQuantity: '0',
 } as const;
 const roots: string[] = [];
 afterEach(() => {
@@ -536,6 +536,59 @@ describe('whole paper trading cycle', () => {
     expect(proposal).toMatchObject({ side: 'BUY', quantity: '223' });
     expect(riskInputs?.account.summary).toEqual(freshAccount);
     expect(riskInputs?.positions.items).toEqual(snapshot.positions);
+  });
+  it('caps a buy by the fresh snapshot cash, not the first-read cash (M06R2-01)', async () => {
+    const f = fixture();
+    let proposal: TradeProposalV2 | undefined;
+    const capturing = {
+      ...f.risk,
+      evaluate: (p: unknown, i: unknown) => {
+        proposal = p as TradeProposalV2;
+        return f.risk.evaluate(p, i);
+      },
+    };
+    // Same equity as the first read, but most of it is now held SPY: only 5,000
+    // cash remains (4,000 above the 1% reserve). The first read had 100,000 cash.
+    const snapshot = {
+      ...input,
+      account: { ...input.account, cash: '5000' },
+      positions: [
+        {
+          symbol: 'SPY',
+          quantity: '400',
+          side: 'long' as const,
+          averageEntryPrice: '219',
+          marketValue: '87600',
+          unrealizedProfitLoss: '0',
+        },
+      ],
+    };
+    const result = await createTradingCycle({
+      store: f.store,
+      risk: capturing,
+      riskState: () => ({ armed: true, killSwitchLatched: false }),
+      readDecision: f.read,
+      policy: policy(),
+      authorizationMaxAgeSeconds: '30',
+      openDelayMinutes: '15',
+      closeGuardMinutes: '60',
+      strategyBudgetUsd: '100000',
+      limitBandBps: '50',
+      setEvaluationTime: vi.fn(),
+      submit: () => Promise.resolve({ id: 'provider' } as never),
+      reconcileSubmitting: () => Promise.resolve(),
+      refreshSubmitted: () => Promise.resolve([]),
+      refreshState: () => Promise.resolve(snapshot),
+      expectedQuantity: () => '400',
+    })(input);
+    expect(result).toMatchObject({ outcome: 'COMPLETED', submitted: '1' });
+    expect(proposal?.side).toBe('BUY');
+    const quantity = Decimal.parse(proposal?.quantity ?? '0');
+    const limit = Decimal.parse(proposal?.limitPrice ?? '0');
+    expect(quantity.isPositive()).toBe(true);
+    // Affordable from the fresh cash above the reserve; the first read's 100,000
+    // cash would have bought the full 49 shares still wanted.
+    expect(quantity.multiply(limit).compare(Decimal.parse('4000'))).toBeLessThanOrEqual(0);
   });
   it('reconciles uncertain submissions before reading the fresh snapshot', async () => {
     const f = fixture();
