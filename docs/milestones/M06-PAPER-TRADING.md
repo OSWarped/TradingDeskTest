@@ -57,7 +57,7 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 
 **Known minor items (not fixed):**
 
-- **M06R2-01.** No test imports the `trade:cycle` or `trade:control` entry points, including the line that wires the evaluation time and the exit-code mapping. A few other mutations still survive: sizing from the first-read cash, the store's `expectedQuantity` validation, the `cycle_records` retention trigger, and dropping the caller's abort signal.
+- **M06R2-01.** Addressed by the entry-point test follow-up below, except that the two entry files themselves are still imported by no test (A0R-01, partly closed).
 - **M06R2-03.** The latest trade and the clock are read in parallel. If the trade's timestamp is more than 2 s ahead of the clock, M04 refuses the proposal (`INPUT_INVALID`) and that day's cycle places no order. This fails closed.
 - **M06R2-04.**
   - The 30 s authorization freshness check measures an age of 0, because authorization runs at the same snapshot instant as the decision.
@@ -74,6 +74,73 @@ The second-remediation gate passed with 791 tests passed and 100 existing opt-in
 ## Owner acceptance
 
 On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. At the owner's request M06 was later merged to `main`. Live trading remains out of scope.
+
+## Entry-point test follow-up (M06R2-01)
+
+On 2026-12-16, at the owner's request, the wiring in `src/trade-cycle.ts` and `src/trade-control.ts` moved into injectable application functions so it can be tested without a network: `runTradeCycleCommand` and `mapOpenOrders` in `src/app/trade-cycle-command.ts`, and `runTradeControlCommand` and `brokeragePositions` in `src/app/trading-control-command.ts`. The entry points now only load configuration, open the stores, compose the real providers and set the exit code. On every success path the provider calls, their order and grouping, the guards, the exit codes and the output are unchanged. Error paths changed slightly: `trade:cycle` now closes its stores when construction or provider disposal fails, and `trade:control` closes its store when provider disposal fails (previously those stores stayed open until exit); and with a non-`PK` key `trade:control` now fails after the reader transport is created but before it is initialized, and no longer disposes it. No package dependency, limit, endpoint or schema changes.
+
+New tests run the cycle command end to end against a real temporary execution store and the real M04 risk service, with only Alpaca faked. They cover:
+
+- risk evaluated at the fresh snapshot clock;
+- exit code 0 only for `COMPLETED`;
+- one result line;
+- disposal on success, refusal and error;
+- a missing latest trade;
+- open-order mapping;
+- the control wrapper's lazy position reads and disposal.
+
+They also close the four surviving mutations listed under M06R2-01:
+
+- sizing from the first-read cash;
+- the store's `expectedQuantity` validation;
+- the `cycle_records` retention trigger;
+- dropping the caller's abort signal.
+
+All 14 targeted mutations are caught (`a0a543d`).
+
+**Independent review of `a0a543d` (2026-12-16).** It returned `A0A543D_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: the gate reproduced 815 passed / 100 skipped, all 14 claimed mutations were caught, and no behavioural change was found on any success path. Of 11 further mutations, 9 survived. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\entrypoint-review\A0A543D-INDEPENDENT-REVIEW.md`.
+
+**Second follow-up for the review findings (`c9d93bd`).**
+
+- **A0R-01 (partly closed).** `composeRiskManagement` now requires its evaluation-time argument, so deleting it in `src/trade-cycle.ts` is a type error instead of a silent fall-back to wall time. The entry files are still imported by no test, so a `trade:control` that stops passing the brokerage reader, or a cycle entry that stops closing its store, would still go unnoticed. That remains open.
+- **A0R-02 (closed).** The fake provider now returns different data on its second read. New tests prove that the command passes the fresh account, positions and open orders to the cycle.
+- **A0R-03 (closed by removal).** `TradingCycleInput.expectedStrategyQuantity` was never read; the cycle reconciles through `options.expectedQuantity`. The dead field is removed. A new test reconciles a held position against the quantity the store recorded, which catches a hard-coded expected quantity.
+- **A0R-06 and A0R-07 (closed).** The wording above and the `runTradeCycleCommand` comment now describe the error paths accurately.
+- **A0R-04, A0R-05, A0R-08 and A0R-09.** Informational; no change.
+
+All six targeted mutations for this follow-up are caught. Gate: 819 passed / 100 skipped.
+
+**Independent review of `c9d93bd` (2026-12-16).** It returned `C9D93BD_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: the gate reproduced 819 passed / 100 skipped, and every claimed mutation was caught. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\entrypoint-review\C9D93BD-INDEPENDENT-REVIEW.md`. Its findings:
+
+- **C9R-01 (Low).** Removing the unused input also removed the command's early read of the stored order history. A corrupt record then surfaced only inside the cycle: masked by `MARKET_CLOSED` on a closed day, or misreported as `SUBMISSION_UNCERTAIN` on an open one. Both still failed closed.
+- **C9R-02 (Low).** One sentence above misdescribed the non-`PK` and store-closing error paths.
+- **C9R-03 (Low).** No test caught a fresh snapshot that kept the first read's latest trade, account blocked flags or non-SPY positions.
+- **C9R-04 to C9R-06 (Info).** Replacing the evaluation time with wall time in the entry file is still not caught (part of A0R-01). `TradingCycleInput` still carries four first-read fields the cycle never reads. This record did not yet name `c9d93bd`.
+
+**Third follow-up for the `c9d93bd` findings (`a2f64da`).**
+
+- **C9R-01 (closed).** The command again validates the stored order history before the cycle runs. A corrupt record fails the command as a store error, with no result line or cycle record, even when the market is closed.
+- **C9R-02 and C9R-06 (closed).** The error-path wording above is corrected, and this record names `c9d93bd` and its review.
+- **C9R-03 (closed for the price, `tradingBlocked` and non-SPY positions).** New tests prove the command passes the fresh latest trade price (the recorded reference price), a fresh `tradingBlocked` flag (a block that appears only in the fresh read is refused) and fresh non-SPY positions (reported as foreign symbols). The `accountBlocked` flag and the trade's timestamp were covered only by the final commit below.
+- **C9R-04 (open, with A0R-01).** The entry files remain untested.
+- **C9R-05 (deferred).** Removing the unused first-read inputs would change which provider reads happen, so it is left for a later change.
+
+All four targeted mutations for this follow-up are caught. Gate: 823 passed / 100 skipped.
+
+**Independent review of `a2f64da` (2026-12-16).** It returned `A2F64DA_VERIFIED_WITH_NON_BLOCKING_FINDINGS`, and `MERGE_RECOMMENDED_WITH_NOTES` for the whole branch `71f473c..a2f64da`: on success paths the scheduled `trade:cycle` behaves exactly as on `main`, and nothing blocks the merge. The gate reproduced 823 passed / 100 skipped; two earlier runs failed only on 5 s timeouts in untouched test files under heavy machine load (A0R-08). Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\entrypoint-review\A2F64DA-INDEPENDENT-REVIEW.md`. Its findings:
+
+- **A2R-01 (Low).** The error-path sentence above wrongly said `trade:control` already closed its store when provider disposal failed.
+- **A2R-02 (Low).** Only `tradingBlocked` was proven to come from the fresh read; a stale `accountBlocked` went unnoticed.
+- **A2R-03 (Info).** The blocked test did not pin the `ACCOUNT_BLOCKED` reason, and a fresh trade carrying the first read's timestamp went unnoticed.
+- **A2R-04 (Info).** This record did not give the third follow-up's gate or review.
+
+**Final tests-and-docs commit for the `a2f64da` findings.** No application code changed.
+
+- **A2R-01 and A2R-04 (closed).** The error-path sentence above is corrected, and this record gives the third follow-up's gate and review.
+- **A2R-02 and A2R-03 (closed).** The blocked test runs for both `tradingBlocked` and `accountBlocked` and asserts the `ACCOUNT_BLOCKED` reason. A new test gives the first read a two-minute-old trade, so the cycle completes only if it ages the reference trade by the fresh read.
+- **Still open.** The entry files remain untested (A0R-01, C9R-04). Removing the unused first-read inputs is deferred (C9R-05).
+
+All 25 targeted mutations across the branch are caught, including the review's M1 (stale `accountBlocked`) and M3 (stale trade timestamp).
 
 ## Amendment 01: scheduled cycle (SCHED E2)
 

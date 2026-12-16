@@ -1,4 +1,4 @@
-import { runTradeControl } from './app/trading-control-command.js';
+import { runTradeControlCommand } from './app/trading-control-command.js';
 import { loadExecutionConfig } from './config/execution-config.js';
 import { loadProviderConfig } from './config/provider-config.js';
 import { createPaperOrderPort } from './infrastructure/alpaca/orders.js';
@@ -11,26 +11,17 @@ async function main() {
   if (!provider.credentials)
     throw new ConfigurationError('Alpaca paper provider credentials are required');
   const providers = composeProviders(provider);
-  const brokerage = providers.brokerage;
-  // Only trade:status reads positions. Stop, resume and export must keep working
-  // without the brokerage reader, so the owner's stop control never depends on it
-  // (M06RR-04).
-  const readPositions = () =>
-    brokerage
-      ? brokerage.getPositions()
-      : Promise.reject(new ConfigurationError('Alpaca paper brokerage provider is required'));
   const store = openExecutionStore({
     path: config.databasePath,
     maxBytes: config.maxBytes,
     retentionDays: config.retentionDays,
   });
-  await providers.resource?.initialize();
   try {
-    process.exitCode = await runTradeControl(
+    process.exitCode = await runTradeControlCommand(
       process.argv.slice(2),
       store,
       createPaperOrderPort({ credentials: provider.credentials(), timeoutMs: provider.timeoutMs }),
-      readPositions,
+      providers,
       {
         write: (line) => {
           console.log(line);
@@ -39,7 +30,6 @@ async function main() {
       },
     );
   } finally {
-    await providers.resource?.dispose();
     store.close();
   }
 }

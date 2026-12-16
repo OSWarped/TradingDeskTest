@@ -2,7 +2,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runTradeControl } from '../../src/app/trading-control-command.js';
+import {
+  brokeragePositions,
+  runTradeControl,
+  runTradeControlCommand,
+} from '../../src/app/trading-control-command.js';
+import { ConfigurationError } from '../../src/config/config.js';
+import type { BrokerageReader } from '../../src/core/contracts/provider-readers.js';
 import type { ExecutionStore, PaperOrderPort } from '../../src/core/execution/contracts.js';
 import { createPaperOrderPort } from '../../src/infrastructure/alpaca/orders.js';
 import { clientOrderId } from '../../src/core/execution/authorizer.js';
@@ -224,5 +230,86 @@ describe('owner paper-trading controls', () => {
       ),
     ).toBe(0);
     expect(readPositions).not.toHaveBeenCalled();
+  });
+});
+
+describe('trade:control command wrapper', () => {
+  const position = {
+    symbol: 'SPY',
+    quantity: '1',
+    side: 'long' as const,
+    averageEntryPrice: '100',
+    marketValue: '100',
+    unrealizedProfitLoss: '0',
+  };
+  const brokerage = (getPositions: BrokerageReader['getPositions']): BrokerageReader => ({
+    provider: 'alpaca',
+    getAccount: vi.fn(),
+    getMarketClock: vi.fn(),
+    getPositions,
+  });
+  const resource = () => ({
+    name: 'providers',
+    initialize: vi.fn(() => Promise.resolve()),
+    dispose: vi.fn(() => Promise.resolve()),
+  });
+
+  it('reads positions lazily, only when called', async () => {
+    const getPositions = vi.fn(() => Promise.resolve([position]));
+    const read = brokeragePositions(brokerage(getPositions));
+    expect(getPositions).not.toHaveBeenCalled();
+    await expect(read()).resolves.toEqual([position]);
+    expect(getPositions).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a positions read with a configuration error when there is no brokerage', async () => {
+    await expect(brokeragePositions(undefined)()).rejects.toBeInstanceOf(ConfigurationError);
+  });
+
+  it('stops without a brokerage reader and disposes the provider resource', async () => {
+    const f = fixture();
+    const providers = resource();
+    expect(
+      await runTradeControlCommand(
+        ['stop', '--actor', 'owner', '--reason', 'review', '--confirm'],
+        f.store,
+        f.orders,
+        { resource: providers },
+        f.io,
+      ),
+    ).toBe(0);
+    expect(f.store.setStopped).toHaveBeenCalledOnce();
+    expect(providers.initialize).toHaveBeenCalledOnce();
+    expect(providers.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('passes positions to status through the brokerage reader', async () => {
+    const f = fixture();
+    const getPositions = vi.fn(() => Promise.resolve([]));
+    expect(
+      await runTradeControlCommand(
+        ['status'],
+        f.store,
+        f.orders,
+        { brokerage: brokerage(getPositions), resource: resource() },
+        f.io,
+      ),
+    ).toBe(0);
+    expect(getPositions).toHaveBeenCalledOnce();
+    expect(JSON.parse(f.lines[0] ?? '')).toMatchObject({ stopped: false, foreignSymbols: '0' });
+  });
+
+  it('fails status without a brokerage reader, still disposing the provider resource', async () => {
+    const f = fixture();
+    const providers = resource();
+    expect(
+      await runTradeControlCommand(['status'], f.store, f.orders, { resource: providers }, f.io),
+    ).toBe(1);
+    expect(providers.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('returns the usage exit code through the wrapper', async () => {
+    const f = fixture();
+    expect(await runTradeControlCommand(['bogus'], f.store, f.orders, {}, f.io)).toBe(2);
   });
 });

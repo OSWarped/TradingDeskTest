@@ -179,6 +179,33 @@ describe('paper order transport', () => {
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted).toBe(true);
   });
+  it.each(['submit', 'findByClientOrderId', 'list', 'cancel'] as const)(
+    'forwards the caller abort signal on %s (M06R2-01)',
+    async (method) => {
+      const signals: (AbortSignal | null | undefined)[] = [];
+      const fetcher: typeof fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+        signals.push(init?.signal);
+        return Promise.resolve(new Response('{}', { status: 500 }));
+      });
+      const port = createPaperOrderPort({
+        credentials: { key: 'PKTEST', secret: 'secret' },
+        // A deadline that never fires, so only the caller can abort.
+        timeoutSignal: () => new AbortController().signal,
+        fetcher,
+      });
+      const caller = new AbortController();
+      caller.abort();
+      const calls = {
+        submit: () => port.submit(request, caller.signal),
+        findByClientOrderId: () => port.findByClientOrderId(request.clientOrderId, caller.signal),
+        list: () => port.list('open', undefined, caller.signal),
+        cancel: () => port.cancel('order-1', caller.signal),
+      };
+      await calls[method]().catch(() => undefined);
+      expect(signals).toHaveLength(1);
+      expect(signals[0]?.aborted).toBe(true);
+    },
+  );
   it('treats only a definite 404 lookup as never submitted', async () => {
     const lookup = (response: () => Response) =>
       createPaperOrderPort({

@@ -48,7 +48,6 @@ export interface TradingCycleInput {
   }[];
   readonly latestTrade: StockTrade;
   readonly clock: MarketClock;
-  readonly expectedStrategyQuantity: string;
 }
 export interface TradingCycleOptions {
   readonly store: ExecutionStore;
