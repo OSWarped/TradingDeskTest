@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -74,13 +75,13 @@ const bars: HistoricalBar[] = sessions.map((date, index) => {
     volume: '1000',
   };
 });
-const trade = (at: string): StockTrade => ({
+const trade = (at: string, tradePrice = '219'): StockTrade => ({
   provider: 'alpaca',
   feed: 'iex',
   symbol: 'SPY',
   observedAt: at,
   receivedAt: at,
-  tradePrice: '219',
+  tradePrice,
   size: '1',
 });
 const clock = (at: string, isOpen = true): MarketClock => ({
@@ -116,6 +117,28 @@ const order = (overrides: Partial<ProviderOrder>): ProviderOrder => ({
   filledAt: null,
   ...overrides,
 });
+
+// An earlier cycle's BUY of 5 SPY.
+const earlier: ExecutionRequest = {
+  id: 'earlier' as ExecutionRequest['id'],
+  proposalId: 'p0' as ExecutionRequest['proposalId'],
+  decisionRecordId: 'd0' as ExecutionRequest['decisionRecordId'],
+  strategyId: 'S-TREND' as ExecutionRequest['strategyId'],
+  initiatingEventId: 'e0' as ExecutionRequest['initiatingEventId'],
+  correlationId: 'c0' as ExecutionRequest['correlationId'],
+  portfolioId: 'paper-main' as ExecutionRequest['portfolioId'],
+  mode: 'PAPER',
+  authorizedAt: '2026-12-14T15:00:00Z',
+  clientOrderId: clientOrderId('d0'),
+  order: {
+    symbol: 'SPY',
+    side: 'BUY',
+    quantity: '5',
+    orderType: 'LIMIT',
+    limitPrice: '200',
+    timeInForce: 'DAY',
+  },
+};
 
 const roots: string[] = [];
 afterEach(() => {
@@ -160,8 +183,9 @@ function harness(options: Options = {}) {
   };
   const decisions = openRiskDecisionStore(storeOptions);
   const control = openRiskOwnerControl(storeOptions);
+  const executionPath = join(root, 'execution.db');
   const store = openExecutionStore({
-    path: join(root, 'execution.db'),
+    path: executionPath,
     maxBytes: execution.maxBytes,
     retentionDays: execution.retentionDays,
   });
@@ -244,7 +268,17 @@ function harness(options: Options = {}) {
     control.close();
     store.close();
   };
-  return { run, close, store, submit, providerResource, riskDispose, evaluationTimes, lines };
+  return {
+    run,
+    close,
+    store,
+    executionPath,
+    submit,
+    providerResource,
+    riskDispose,
+    evaluationTimes,
+    lines,
+  };
 }
 
 describe('trade:cycle command', () => {
@@ -392,27 +426,7 @@ describe('trade:cycle command fresh snapshot (A0R-02, A0R-03)', () => {
 
   it('reconciles a held position against the quantity the store recorded', async () => {
     const h = harness({ positions: [[spy('5')]] });
-    // An earlier cycle's BUY of 5 SPY, filled.
-    const earlier: ExecutionRequest = {
-      id: 'earlier' as ExecutionRequest['id'],
-      proposalId: 'p0' as ExecutionRequest['proposalId'],
-      decisionRecordId: 'd0' as ExecutionRequest['decisionRecordId'],
-      strategyId: 'S-TREND' as ExecutionRequest['strategyId'],
-      initiatingEventId: 'e0' as ExecutionRequest['initiatingEventId'],
-      correlationId: 'c0' as ExecutionRequest['correlationId'],
-      portfolioId: 'paper-main' as ExecutionRequest['portfolioId'],
-      mode: 'PAPER',
-      authorizedAt: '2026-12-14T15:00:00Z',
-      clientOrderId: clientOrderId('d0'),
-      order: {
-        symbol: 'SPY',
-        side: 'BUY',
-        quantity: '5',
-        orderType: 'LIMIT',
-        limitPrice: '200',
-        timeInForce: 'DAY',
-      },
-    };
+    // The earlier BUY of 5 SPY, filled.
     h.store.persistAuthorized(earlier, '{}');
     h.store.markSubmitted('earlier', 'provider-0', '2026-12-14T15:00:01Z');
     h.store.appendOrderState(
@@ -431,6 +445,79 @@ describe('trade:cycle command fresh snapshot (A0R-02, A0R-03)', () => {
       expect(h.store.expectedQuantity('SPY')).toBe('5');
       await expect(h.run()).resolves.toBe(0);
       expect(JSON.parse(h.lines[0] ?? '')).toMatchObject({ outcome: 'COMPLETED' });
+    } finally {
+      h.close();
+    }
+  });
+});
+
+describe('trade:cycle command follow-up (C9R-01, C9R-03)', () => {
+  const recorded = (h: ReturnType<typeof harness>) => {
+    const cycles = h.store.exportRecords().cycles as readonly { record_json: string }[];
+    expect(cycles).toHaveLength(1);
+    return JSON.parse(cycles[0]?.record_json ?? '{}') as Record<string, unknown>;
+  };
+
+  it('fails as a store error on a corrupt order record, even when the market is closed', async () => {
+    const h = harness({ clocks: [clock(FIRST, false)] });
+    h.store.persistAuthorized(earlier, '{}');
+    const raw = new DatabaseSync(h.executionPath);
+    try {
+      raw
+        .prepare(
+          'INSERT INTO order_events(request_id,observed_at,observed_at_ns,order_json) VALUES(?,?,?,?)',
+        )
+        .run('earlier', '2026-12-14T15:00:02Z', 1_765_724_402_000_000_000n, '{"status":"new"}');
+    } finally {
+      raw.close();
+    }
+    try {
+      await expect(h.run()).rejects.toThrow('Execution store failure: state');
+      expect(h.lines).toEqual([]);
+      expect(h.store.exportRecords().cycles).toEqual([]);
+      expect(h.providerResource.dispose).toHaveBeenCalledTimes(1);
+      expect(h.riskDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      h.close();
+    }
+  });
+
+  it('uses the fresh latest trade as the reference price', async () => {
+    const h = harness({
+      latestTrade: (call) => (call === 0 ? trade(FIRST, '219') : trade(FRESH, '218')),
+    });
+    try {
+      await expect(h.run()).resolves.toBe(0);
+      expect(recorded(h)).toMatchObject({ referencePrice: '218' });
+    } finally {
+      h.close();
+    }
+  });
+
+  it('refuses when only the fresh account read is blocked from trading', async () => {
+    const h = harness({ accounts: [account, { ...account, tradingBlocked: true }] });
+    try {
+      await expect(h.run()).resolves.toBe(1);
+      expect(JSON.parse(h.lines[0] ?? '')).toMatchObject({ outcome: 'REFUSED' });
+      expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('reports non-strategy positions from the fresh positions read', async () => {
+    const qqq: PortfolioPosition = {
+      symbol: 'QQQ',
+      quantity: '1',
+      side: 'long',
+      averageEntryPrice: '400',
+      marketValue: '400',
+      unrealizedProfitLoss: '0',
+    };
+    const h = harness({ positions: [[], [qqq]] });
+    try {
+      await expect(h.run()).resolves.toBe(0);
+      expect(recorded(h)).toMatchObject({ reconcile: { foreignSymbols: ['QQQ'] } });
     } finally {
       h.close();
     }

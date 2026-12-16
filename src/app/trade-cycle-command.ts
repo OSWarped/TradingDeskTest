@@ -77,6 +77,10 @@ export async function runTradeCycleCommand(deps: TradeCycleCommandDependencies):
       orders.list('open'),
     ]);
     if (!trade) throw new Error('No latest SPY trade');
+    // Validate the stored order history before any refusal check, so a corrupt
+    // record fails the command as a store error instead of being masked by, or
+    // misreported as, a cycle refusal (C9R-01).
+    store.expectedQuantity('SPY');
     const cycle = createTradingCycle({
       store,
       risk,
