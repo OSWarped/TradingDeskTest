@@ -11,6 +11,7 @@ import type {
   RiskDecisionStore,
   RiskOwnerControl,
   RiskState,
+  RiskStateEffects,
   StoredDecision,
 } from '../../core/risk/contracts.js';
 
@@ -315,7 +316,11 @@ class SqliteRiskDatabase {
         JSON.stringify(computed),
         recordHashOf(content),
       );
-    const { effects } = evaluation;
+    this.applyEffects(evaluation.effects, record.decidedAt, record.decisionId);
+  }
+
+  /** `decisionId` is null when the effects come from an account observation. */
+  private applyEffects(effects: RiskStateEffects, at: string, decisionId: string | null): void {
     if (effects.peakEquity !== null) {
       const current = this.stateRow().peak_equity;
       const next = Decimal.parse(effects.peakEquity);
@@ -323,14 +328,31 @@ class SqliteRiskDatabase {
       if (current === null || next.compare(Decimal.parse(current)) > 0)
         this.db
           .prepare('UPDATE risk_state SET peak_equity = ?, updated_at = ? WHERE id = 1')
-          .run(effects.peakEquity, record.decidedAt);
+          .run(effects.peakEquity, at);
     }
     if (effects.latchKillSwitch)
       this.db
         .prepare(
           'UPDATE risk_state SET kill_switch_latched = 1, latched_at = ?, latched_decision_id = ?, updated_at = ? WHERE id = 1',
         )
-        .run(record.decidedAt, record.decisionId, record.decidedAt);
+        .run(at, decisionId, at);
+  }
+
+  public observe(
+    at: string,
+    observe: (state: Omit<RiskState, 'recentApprovals'>) => RiskStateEffects,
+  ): { armed: boolean; killSwitchLatched: boolean } {
+    if (parseInstant(at) === null) throw new RiskStoreError('record');
+    return this.transaction(() => {
+      const row = this.stateRow();
+      const effects = observe({
+        armed: row.armed === 1,
+        peakEquity: row.peak_equity,
+        killSwitchLatched: row.kill_switch_latched === 1,
+      });
+      this.applyEffects(effects, at, null);
+      return this.status();
+    });
   }
 
   private metaInstant(key: 'prune_before_ns' | 'trusted_now_ns'): bigint {
@@ -481,6 +503,13 @@ export function openRiskDecisionStore(options: DecisionStoreOptions): RiskDecisi
           if (trustedNowNs !== null) database.advanceTrustedNow(trustedNowNs);
           return record;
         });
+      } catch (error) {
+        throw error instanceof RiskStoreError ? error : new RiskStoreError(category(error));
+      }
+    },
+    observe(at, observe) {
+      try {
+        return database.observe(at, observe);
       } catch (error) {
         throw error instanceof RiskStoreError ? error : new RiskStoreError(category(error));
       }

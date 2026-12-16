@@ -124,6 +124,15 @@ export interface RiskDecisionStore {
     trustedNowNs: bigint | null,
   ): DecisionRecord;
   /**
+   * In one durable transaction: read the risk state and apply the effects of an
+   * account observation that has no proposal. It can raise the peak and latch the
+   * kill switch, never clear it. Returns the state after the effects.
+   */
+  observe(
+    at: string,
+    observe: (state: Omit<RiskState, 'recentApprovals'>) => RiskStateEffects,
+  ): { readonly armed: boolean; readonly killSwitchLatched: boolean };
+  /**
    * Delete at most one bounded batch of decisions older than the retention
    * horizon, measured from the stored trusted instant, never from the wall clock.
    */

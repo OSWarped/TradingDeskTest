@@ -78,3 +78,7 @@ On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items ab
 ## Amendment 01: scheduled cycle (SCHED E2)
 
 On 2026-12-15 the owner signed M06 Amendment 01, changing SCHED from `E1` (owner runs the cycle by hand) to `E2`. The owner may now create a Windows Task Scheduler task that runs the cycle on weekdays at 9:50 am New York time, following the [scheduled cycle runbook](../operations/SCHEDULED-TRADE-CYCLE.md). The amendment adds documentation only: no code, script, dependency or limit changes. No agent creates, enables or runs the task. Every cycle guard is unchanged; closed days, early or late runs and repeat runs are still refused. The owner checks status daily for at least the first four weeks and disables the task on `SUBMISSION_UNCERTAIN`, `RECONCILE_MISMATCH`, `FOREIGN_ORDER` or a latched kill switch. Disabling the task returns M06 to `E1`.
+
+## Proposed follow-up: fixed targets and drawdown observation
+
+**Status: DRAFT, awaiting owner review (2026-12-16).** The owner asked for a draft of two fixes: the cycle resizes only when its target changes, and it applies the drawdown rule every cycle while still allowing strategy exits after the kill switch latches. See [ADR 0020](../architecture/decisions/0020-fixed-targets-and-drawdown-observation.md). On 2026-12-16 the owner also decided that the scheduled task stays enabled when the kill switch latches, replacing that one disable condition in Amendment 01, so strategy exits can still run. This applies once the change is merged. It has not been independently reviewed or accepted.

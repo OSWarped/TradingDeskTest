@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { runEngine } from '../../src/core/backtest/engine.js';
-import { liveTargetOrders } from '../../src/core/execution/sizing.js';
+import { ordersTowardTarget, targetShares } from '../../src/core/execution/sizing.js';
 import { Decimal } from '../../src/core/money/decimal.js';
 import { holdStrategy } from '../../src/core/strategies/strategies.js';
 import { dataset, flat, policy } from '../support/backtest-fixtures.js';
+
+/** Issue a target and immediately order toward it, as the first cycle of a target does. */
+const liveTargetOrders = (
+  input: Parameters<typeof targetShares>[0] &
+    Omit<Parameters<typeof ordersTowardTarget>[0], 'shares'>,
+) => ordersTowardTarget({ ...input, shares: targetShares(input) });
 
 describe('live sizing equivalence', () => {
   it('matches the M05 target for the same weights, policy, cash, and reference price', () => {
@@ -72,5 +78,19 @@ describe('live sizing equivalence', () => {
     expect(size('1000000.00', '100000.00')).toBe('985');
     // Equity below the budget: equity sets the size.
     expect(size('50000.00', '100000.00')).toBe('492');
+  });
+  it('keeps the rest of a partly filled target within the position cap after a price rise', () => {
+    const orders = ordersTowardTarget({
+      shares: new Map([['SPY', Decimal.parse('98')]]),
+      policy: policy(),
+      equity: Decimal.parse('10400.00'),
+      cash: Decimal.parse('6400.00'),
+      holdings: new Map([['SPY', Decimal.parse('40')]]),
+      openOrders: [],
+      referencePrices: new Map([['SPY', Decimal.parse('110')]]),
+      limitBandBps: Decimal.parse('50'),
+    });
+    // floor(10,400 x 99% / 110.55) = 93 shares fit under the cap, 40 are held.
+    expect(orders).toEqual([{ symbol: 'SPY', side: 'BUY', quantity: '53', limitPrice: '110.55' }]);
   });
 });

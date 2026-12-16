@@ -9,7 +9,15 @@ import type { TradeProposalV2 } from '../core/domain/trading.js';
 import type { ExecutionStore, ProviderOrder } from '../core/execution/contracts.js';
 import { authorizeExecution } from '../core/execution/authorizer.js';
 import { compareStrategyPosition } from '../core/execution/reconcile.js';
-import { liveTargetOrders } from '../core/execution/sizing.js';
+import { ordersTowardTarget, targetShares } from '../core/execution/sizing.js';
+import {
+  continueTarget,
+  issueTarget,
+  targetExhausted,
+  targetKey,
+  targetReached,
+  type StrategyTarget,
+} from '../core/execution/target.js';
 import { BarView, validateTargets } from '../core/backtest/strategy.js';
 import type { ValidatedDataset } from '../core/backtest/dataset.js';
 import { Decimal } from '../core/money/decimal.js';
@@ -91,6 +99,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
     const proposalRecords: Record<string, unknown>[] = [];
     let submitted = 0;
     let cycleRecorded = false;
+    let target: StrategyTarget | null = null;
     const fail = (reason: CycleRefusal) => {
       options.store.recordCycle(cycleId, input.now, {
         outcome: 'REFUSED',
@@ -99,6 +108,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
         datasetHash: input.dataset.contentHash,
         reasons: [...new Set(reasons)].sort(),
         proposals: proposalRecords,
+        ...(target === null ? {} : { target }),
       });
       cycleRecorded = true;
       return refused(reason);
@@ -107,8 +117,9 @@ export function createTradingCycle(options: TradingCycleOptions) {
       if (options.store.completedCycleExists(input.sessionOpenAt.slice(0, 10)))
         return fail('ALREADY_COMPLETED');
       if (options.store.isStopped()) return fail('TRADING_STOPPED');
-      const riskState = options.riskState();
-      if (options.risk.status().degraded || !riskState.armed || riskState.killSwitchLatched)
+      // A latched kill switch does not end the cycle: it blocks buys below, while a
+      // strategy exit still goes through M04, which permits sells of held shares.
+      if (options.risk.status().degraded || !options.riskState().armed)
         return fail('RISK_UNAVAILABLE');
       const now = parseInstant(input.now);
       const open = parseInstant(input.sessionOpenAt);
@@ -136,6 +147,14 @@ export function createTradingCycle(options: TradingCycleOptions) {
         freshNow > freshClose - secondsToNanos(BigInt(options.closeGuardMinutes) * 60n)
       )
         return fail('OUTSIDE_WINDOW');
+      // Every open-market cycle applies the drawdown rule, with or without an order.
+      const observed = options.risk.observeAccount({
+        asOf: snapshot.clock.observedAt,
+        summary: snapshot.account,
+      });
+      if (!observed.recorded) return fail('RISK_UNAVAILABLE');
+      const latched = observed.killSwitchLatched;
+      if (latched) reasons.push('DRAWDOWN_KILL_SWITCH');
       const comparison = compareStrategyPosition(
         'SPY',
         options.expectedQuantity('SPY'),
@@ -161,33 +180,69 @@ export function createTradingCycle(options: TradingCycleOptions) {
           .filter((p) => p.symbol === 'SPY')
           .map((p) => [p.symbol, Decimal.parse(p.quantity)]),
       );
-      const orders = liveTargetOrders({
-        weights,
-        policy: options.policy,
-        equity: Decimal.parse(snapshot.account.equity),
-        budget: Decimal.parse(options.strategyBudgetUsd),
-        cash: Decimal.parse(snapshot.account.cash),
-        holdings,
-        openOrders: snapshot.openOrders
-          .filter(
-            (
-              order,
-            ): order is typeof order & {
-              readonly side: 'BUY' | 'SELL';
-              readonly quantity: string;
-            } =>
-              order.clientOrderId.startsWith('td6-') &&
-              order.side !== null &&
-              order.quantity !== null,
-          )
-          .map((order) => ({
-            symbol: order.symbol,
-            side: order.side,
-            remainingQuantity: Decimal.parse(order.quantity),
-          })),
-        referencePrices: new Map([['SPY', Decimal.parse(snapshot.latestTrade.tradePrice)]]),
-        limitBandBps: Decimal.parse(options.limitBandBps),
-      });
+      const equity = Decimal.parse(snapshot.account.equity);
+      const referencePrices = new Map([['SPY', Decimal.parse(snapshot.latestTrade.tradePrice)]]);
+      const limitBandBps = Decimal.parse(options.limitBandBps);
+      const session = input.sessionOpenAt.slice(0, 10);
+      const key = targetKey(strategy, weights, options.policy.policy, options.strategyBudgetUsd);
+      const previous = options.store.latestTarget();
+      const current =
+        previous?.key === key
+          ? continueTarget(previous, session)
+          : issueTarget(
+              key,
+              targetShares({
+                weights,
+                policy: options.policy,
+                equity,
+                budget: Decimal.parse(options.strategyBudgetUsd),
+                referencePrices,
+                limitBandBps,
+              }),
+              session,
+            );
+      const ownOrders = snapshot.openOrders
+        .filter(
+          (
+            order,
+          ): order is typeof order & {
+            readonly side: 'BUY' | 'SELL';
+            readonly quantity: string;
+          } =>
+            order.clientOrderId.startsWith('td6-') &&
+            order.side !== null &&
+            order.quantity !== null,
+        )
+        .map((order) => ({
+          symbol: order.symbol,
+          side: order.side,
+          remainingQuantity: Decimal.parse(order.quantity),
+        }));
+      const needed =
+        current.outcome !== 'OPEN' || targetExhausted(current)
+          ? []
+          : ordersTowardTarget({
+              shares: new Map(
+                Object.entries(current.shares).map(([s, q]) => [s, Decimal.parse(q)]),
+              ),
+              policy: options.policy,
+              equity,
+              cash: Decimal.parse(snapshot.account.cash),
+              holdings,
+              openOrders: ownOrders,
+              referencePrices,
+              limitBandBps,
+            });
+      const orders = latched ? needed.filter((order) => order.side === 'SELL') : needed;
+      if (current.outcome !== 'OPEN') target = current;
+      else if (ownOrders.length === 0 && targetReached(current, holdings))
+        target = { ...current, outcome: 'COMPLETE' };
+      else if (targetExhausted(current)) target = { ...current, outcome: 'EXPIRED' };
+      else if (needed.length === 0 && ownOrders.length === 0)
+        target = { ...current, outcome: 'CONSTRAINED' };
+      // A new target whose buys the kill switch blocks is not adopted, so it is sized
+      // afresh once the owner re-arms.
+      else target = orders.length < needed.length && previous?.key !== key ? previous : current;
       const initiatingEventId = digest({
         dataset: input.dataset.contentHash,
         strategy: strategy.id,
@@ -301,6 +356,8 @@ export function createTradingCycle(options: TradingCycleOptions) {
         strategy: { id: strategy.id, version: strategy.version, parameters: strategy.parameters },
         signal: decision.weights,
         targets: orders,
+        ...(target === null ? {} : { target }),
+        killSwitchLatched: latched,
         proposals: proposalRecords,
         reconcile: {
           providerOrders: providerOrders.map((order) => ({

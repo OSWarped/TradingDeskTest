@@ -4,6 +4,7 @@ import { orderReasonCodes, type RiskReasonCode } from '../domain/risk-reasons.js
 import { canonicalJson, digest, type CanonicalValue } from './canonical.js';
 import { nanosToMillisString, parseInstant, secondsToNanos } from './instant.js';
 import { symbolPattern, validatePolicy, type ValidatedPolicy } from './policy.js';
+import { assessDrawdown } from './drawdown.js';
 import type { DecisionAttribution, RiskEvaluation, RiskStateEffects } from './contracts.js';
 
 /**
@@ -541,12 +542,10 @@ function applyRules(
   computed.dailyLoss = dailyLoss.toString();
   computed.dailyLossLimit = dailyLimit.divide(hundred, 2, 'FLOOR').toString();
   const dailyHalt = dailyLoss.multiply(hundred).compare(dailyLimit) >= 0;
-  const peak =
-    state.peakEquity === null || equity.compare(state.peakEquity) > 0 ? equity : state.peakEquity;
+  const drawdown = assessDrawdown(equity, state.peakEquity, policy.drawdownPct);
+  const { peak, breached: drawdownBreach } = drawdown;
   computed.peakEquity = peak.toString();
-  const drawdownLimit = peak.multiply(Decimal.parse(policy.drawdownPct));
-  computed.drawdownLimit = drawdownLimit.divide(hundred, 2, 'FLOOR').toString();
-  const drawdownBreach = peak.subtract(equity).multiply(hundred).compare(drawdownLimit) >= 0;
+  computed.drawdownLimit = drawdown.limit.toString();
   const latched = state.killSwitchLatched || drawdownBreach;
   computed.killSwitchLatched = String(latched);
   const haltApplies = buy || !policy.selections.sellsAllowedWhileHalted;

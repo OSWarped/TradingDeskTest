@@ -125,6 +125,9 @@ describe('risk management service', () => {
         if (fail) throw new RiskStoreError('io');
         return record;
       },
+      observe: () => {
+        throw new Error('unreachable');
+      },
       prune: () => 0,
       readDecision: () => null,
       close: () => undefined,
@@ -153,6 +156,9 @@ describe('risk management service', () => {
   it('degrades when retention pruning fails and refuses an invalid clock instant', () => {
     const store: RiskDecisionStore = {
       decide: () => {
+        throw new Error('unreachable');
+      },
+      observe: () => {
         throw new Error('unreachable');
       },
       prune: () => {

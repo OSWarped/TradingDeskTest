@@ -1,5 +1,6 @@
 import type { ExecutionRequest, TradeProposalV2 } from '../domain/trading.js';
 import type { StoredDecision } from '../risk/contracts.js';
+import type { StrategyTarget } from './target.js';
 
 export type AuthorizationRefusal =
   | 'DECISION_MISSING'
@@ -80,6 +81,8 @@ export interface ExecutionStore {
   completedCycleExists(sessionDate: string): boolean;
   releaseCycle(cycleId: string): void;
   recordCycle(cycleId: string, at: string, record: Readonly<Record<string, unknown>>): void;
+  /** The target in the most recent cycle record that has one, or null. */
+  latestTarget(): StrategyTarget | null;
   exportRecords(): Readonly<Record<string, unknown>>;
   expectedQuantity(symbol: string): string;
   setStopped(input: {

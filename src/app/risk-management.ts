@@ -3,8 +3,15 @@ import type { ApplicationLogger } from '../infrastructure/logging/logger.js';
 import type { DecisionRecordId, TradeProposalId } from '../core/domain/identifiers.js';
 import { orderReasonCodes, type RiskReasonCode } from '../core/domain/risk-reasons.js';
 import type { RiskDecisionV2 } from '../core/domain/trading.js';
-import type { RiskDecisionStore, RiskEvaluation, RiskSnapshot } from '../core/risk/contracts.js';
+import type {
+  RiskDecisionStore,
+  RiskEvaluation,
+  RiskMarketInputs,
+  RiskSnapshot,
+} from '../core/risk/contracts.js';
+import { assessDrawdown } from '../core/risk/drawdown.js';
 import { evaluateRisk } from '../core/risk/evaluator.js';
+import { Decimal } from '../core/money/decimal.js';
 import { parseInstant, secondsToNanos } from '../core/risk/instant.js';
 import type { ValidatedPolicy } from '../core/risk/policy.js';
 
@@ -16,6 +23,15 @@ import type { ValidatedPolicy } from '../core/risk/policy.js';
  */
 export interface RiskManagement {
   evaluate(proposal: unknown, inputs: unknown): RiskDecisionV2;
+  /**
+   * Apply the drawdown rule to the current account without a proposal, so the
+   * peak and kill switch stay current on days with no order. Fails closed:
+   * `recorded` is false unless the observation was valid, fresh and durable.
+   */
+  observeAccount(account: RiskMarketInputs['account']): {
+    readonly recorded: boolean;
+    readonly killSwitchLatched: boolean;
+  };
   status(): { readonly degraded: boolean };
   readonly resource: ApplicationResource;
 }
@@ -178,8 +194,52 @@ export function createRiskManagement(options: RiskManagementOptions): RiskManage
     };
   }
 
+  function observeAccount(account: RiskMarketInputs['account']) {
+    const refused = { recorded: false, killSwitchLatched: true } as const;
+    if (degraded) return refused;
+    let equity: Decimal;
+    let observedAt: string;
+    try {
+      observedAt = options.now();
+      const at = parseInstant(observedAt);
+      const asOf = parseInstant(account.asOf);
+      equity = Decimal.parse(account.summary.equity);
+      if (
+        at === null ||
+        asOf === null ||
+        !equity.isPositive() ||
+        account.summary.currency !== 'USD' ||
+        at - asOf > secondsToNanos(BigInt(policy.policy.accountMaxAgeSeconds)) ||
+        asOf - at > secondsToNanos(BigInt(policy.policy.futureToleranceSeconds))
+      )
+        return refused;
+    } catch {
+      return refused;
+    }
+    try {
+      const state = store.observe(observedAt, (prior) => {
+        if (!prior.armed) return { peakEquity: null, latchKillSwitch: false };
+        const priorPeak = prior.peakEquity === null ? null : Decimal.parse(prior.peakEquity);
+        const { peak, breached } = assessDrawdown(equity, priorPeak, policy.policy.drawdownPct);
+        return {
+          peakEquity: peak.toString(),
+          latchKillSwitch: breached && !prior.killSwitchLatched,
+        };
+      });
+      logger.info(
+        { armed: state.armed, killSwitchLatched: state.killSwitchLatched },
+        'Risk account observation recorded',
+      );
+      return { recorded: state.armed, killSwitchLatched: state.killSwitchLatched };
+    } catch (error) {
+      degrade('observe', error);
+      return refused;
+    }
+  }
+
   return {
     evaluate,
+    observeAccount,
     status: () => ({ degraded }),
     resource: {
       name: 'risk-decision-store',

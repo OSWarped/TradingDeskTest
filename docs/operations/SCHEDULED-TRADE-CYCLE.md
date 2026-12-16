@@ -55,12 +55,13 @@ Or start the scheduled task on demand from Task Scheduler, or with `Start-Schedu
 ## Reading results
 
 - **Exit 0 (`0x0` in Task Scheduler):** the cycle completed.
+- **Kill switch:** a completed cycle that lists `DRAWDOWN_KILL_SWITCH` in `reasons` still exits 0. Buys are blocked until the owner re-arms risk; strategy exits are not. Check the log line, not only the exit code.
 - **Exit 1 (`0x1`):** the cycle refused or failed. Read the last log line. A refusal because the market is closed (a holiday) or because today's cycle already completed is normal. Anything else needs a look.
 
 ## Daily duties (first 4 weeks at least)
 
 - Check `npm.cmd run trade:status`, or the last log line, each trading day.
-- **Disable the task at once** and stop trading if a cycle reports `SUBMISSION_UNCERTAIN`, `RECONCILE_MISMATCH` or `FOREIGN_ORDER`, or if the kill switch latches:
+- **Disable the task at once** and stop trading if a cycle reports `SUBMISSION_UNCERTAIN`, `RECONCILE_MISMATCH` or `FOREIGN_ORDER`:
 
   ```text
   Disable-ScheduledTask -TaskName 'TradingDesk paper trade cycle'
@@ -68,6 +69,8 @@ Or start the scheduled task on demand from Task Scheduler, or with `Start-Schedu
   ```
 
   Re-enable only after investigating.
+
+- **If the kill switch latches, leave the task enabled** and do not run `trade:stop`, which would also block strategy exits. Buys stay blocked until you investigate and re-arm with `npm.cmd run risk:control -- arm --actor <owner> --reason "<why>" --confirm`. (Owner decision, 2026-12-16; it replaces the Amendment 01 rule to disable the task on a latched kill switch.)
 
 ## Going back to E1
 

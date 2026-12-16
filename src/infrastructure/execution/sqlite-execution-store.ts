@@ -11,6 +11,7 @@ import type {
 import { nanosPerSecond, parseInstant } from '../../core/risk/instant.js';
 import { Decimal } from '../../core/money/decimal.js';
 import { isPaperExecutionRequest } from '../../core/execution/validation.js';
+import { parseTarget } from '../../core/execution/target.js';
 
 export const executionSchemaVersion = 'm06-execution-v1';
 export class ExecutionStoreError extends Error {
@@ -219,6 +220,24 @@ export function openExecutionStore(options: {
           JSON.stringify(record),
         );
       });
+    },
+    latestTarget: () => {
+      const row = db
+        .prepare(
+          `SELECT json_extract(record_json,'$.target') AS target FROM cycle_records
+           WHERE json_type(record_json,'$.target') IS NOT NULL ORDER BY at_ns DESC, rowid DESC LIMIT 1`,
+        )
+        .get() as { target: string | null } | undefined;
+      if (!row) return null;
+      let value: unknown;
+      try {
+        value = JSON.parse(String(row.target));
+      } catch {
+        throw new ExecutionStoreError('state');
+      }
+      const target = parseTarget(value);
+      if (!target) throw new ExecutionStoreError('state');
+      return target;
     },
     exportRecords: () => ({
       schema: executionSchemaVersion,

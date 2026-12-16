@@ -72,9 +72,11 @@ function fixture() {
     requestExistsForDecision: () => false,
     persistAuthorized: (request: unknown) => requests.set('request', request),
     recordCycle: vi.fn(),
+    latestTarget: () => null,
   } as unknown as ExecutionStore;
   const risk = {
     status: () => ({ degraded: false }),
+    observeAccount: () => ({ recorded: true, killSwitchLatched: false }),
     evaluate: (proposal: unknown) => {
       stored = decision(proposal as TradeProposalV2);
       return {
@@ -245,7 +247,7 @@ describe('whole paper trading cycle', () => {
       reason: 'LOCK_HELD',
     });
   });
-  it('fails closed when risk is unarmed or latched and outside the market window', async () => {
+  it('fails closed when risk is unarmed or the account cannot be observed, and outside the market window', async () => {
     const f = fixture();
     const options = {
       store: f.store,
@@ -273,7 +275,11 @@ describe('whole paper trading cycle', () => {
     expect(
       await createTradingCycle({
         ...options,
-        riskState: () => ({ armed: true, killSwitchLatched: true }),
+        risk: {
+          ...f.risk,
+          observeAccount: () => ({ recorded: false, killSwitchLatched: true }),
+        },
+        riskState: () => ({ armed: true, killSwitchLatched: false }),
       })(input),
     ).toMatchObject({ outcome: 'REFUSED', reason: 'RISK_UNAVAILABLE' });
     expect(
