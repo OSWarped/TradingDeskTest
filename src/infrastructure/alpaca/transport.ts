@@ -1,9 +1,38 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
 
-const paper = 'https://paper-api.alpaca.markets';
+export const paperOrigin = 'https://paper-api.alpaca.markets';
+const paper = paperOrigin;
 const data = 'https://data.alpaca.markets';
 export const symbolPattern = /^[A-Z][A-Z0-9.-]{0,14}$/;
+export type PaperOrderEndpoint =
+  | { readonly operation: 'submit-order' }
+  | { readonly operation: 'list-orders'; readonly status: 'open' | 'all'; readonly after?: string }
+  | { readonly operation: 'order-by-client-id'; readonly clientOrderId: string }
+  | { readonly operation: 'cancel-order'; readonly orderId: string };
+const providerId = /^[A-Za-z0-9_-]{1,64}$/;
+export function paperOrderUrl(endpoint: PaperOrderEndpoint): URL {
+  let url: URL;
+  switch (endpoint.operation) {
+    case 'submit-order':
+      return new URL('/v2/orders', paper);
+    case 'list-orders':
+      url = new URL('/v2/orders', paper);
+      url.searchParams.set('status', endpoint.status);
+      url.searchParams.set('limit', '500');
+      if (endpoint.after) url.searchParams.set('after', endpoint.after);
+      return url;
+    case 'order-by-client-id':
+      if (!/^td6-[0-9a-f]{40}$/.test(endpoint.clientOrderId))
+        throw new AlpacaError('unsupported_endpoint');
+      url = new URL('/v2/orders:by_client_order_id', paper);
+      url.searchParams.set('client_order_id', endpoint.clientOrderId);
+      return url;
+    case 'cancel-order':
+      if (!providerId.test(endpoint.orderId)) throw new AlpacaError('unsupported_endpoint');
+      return new URL(`/v2/orders/${encodeURIComponent(endpoint.orderId)}`, paper);
+  }
+}
 
 type Endpoint =
   | { operation: 'account' | 'positions' | 'clock' }

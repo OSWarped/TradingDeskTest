@@ -1,0 +1,76 @@
+# Milestone 06 — autonomous paper trading
+
+**Status: OWNER-ACCEPTED 2026-12-15 AT `9349ec1`, WITH KNOWN MINOR ITEMS. Not merged to `main`.**
+
+## Authorized scope
+
+The owner authorized M06 on 2026-12-15 from `d3f7212` on `feature/m06-paper-trading`. It runs S-TREND on SPY with SMA100 through the recorded M04 risk decision, a separate deterministic execution authorization, a durable execution request and an idempotent Alpaca paper LIMIT/DAY order. It is owner-run once per trading day, at least 15 minutes after the open and 60 minutes before the close.
+
+The strategy sizes against at most $100,000. The owner may set the live M04 maximum position to 60%; no agent reads or edits `.env`. The allow-list and every other M04 rule remain unchanged. Latest IEX trade is the reference and the limit band is 50 bps. Unfilled DAY orders expire and the next cycle resizes from reconciled holdings.
+
+## Safety and restart behavior
+
+- The only order origin is `https://paper-api.alpaca.markets`; a `PK` paper key prefix is required.
+- A proposal is never authorization. The authorizer verifies the persisted decision, canonical proposal, policy identity, attribution, freshness, stop state and uniqueness.
+- Requests persist before POST. POST is never retried. Uncertain submissions resolve by deterministic client order id.
+- Every cycle reconciles first and fails closed on foreign orders or unexplained SPY positions.
+- `trade:stop` and `trade:resume` are owner-confirmed durable controls. M04 kill-switch behavior is unchanged.
+- The execution store is rollback-journal/FULL, bounded to 64 MiB, configured for 3,650-day retention, and unrelated to the paused WAL work.
+- Logs and command summaries contain fixed categories and counts, not account values, prices, quantities, paths, credentials or provider messages.
+
+## Commands
+
+The owner supplies configuration through the process environment. The commands do not open `.env` files.
+
+```text
+npm.cmd run trade:cycle
+npm.cmd run trade:stop -- --actor <owner> --reason <text> --confirm
+npm.cmd run trade:resume -- --actor <owner> --reason <text> --confirm
+npm.cmd run trade:status
+npm.cmd run trade:export -- --out <directory>
+```
+
+M06 records cycle, request, submission and fill evidence for M07. It computes no performance claims. Backtests remain historical hypotheses; M06 alone is not evidence of profitability.
+
+**Backtest caveats.** SMA100 was chosen after the owner saw the M05 development results (2018-11 to 2024-11), where it beat SMA200. The 24-month holdout (2024-12 to 2026-11) has been used once, for this configuration, and cannot validate further tuning. Paper trading is therefore the out-of-sample evidence for this strategy, and its results should be read with that selection in mind.
+
+## Verification
+
+Tests use fake transports, injected times and temporary SQLite databases. They make no network calls and require no credentials or real account. Final gate results, defect-variant probes, optional V1 evidence and independent-review disposition must be added truthfully before owner acceptance.
+
+The owner-observed V1 cycle completed on 2026-12-15 with no order required by the current signal; status reconciliation and canonical export succeeded. The first independent review returned `REMEDIATION_REQUIRED`. Remediation adds a durable same-session guard, pending-order-aware sizing, fresh post-reconcile snapshots, strict durable-request validation, bounded order I/O, full provider-status handling, position-aware status, terminal-order retirement, and expanded deterministic tests. The remediation quality gate passes 764 active tests across 50 files, with 100 existing opt-in tests skipped; all five isolated mutation probes are detected.
+
+**Second remediation (2026-12-15; dates in this record are America/Chicago).** An independent review of that remediation returned `REMEDIATION_REQUIRED` with findings M06RR-01 to -07. The follow-up:
+
+- **Evaluation time (M06RR-01, High).** The M04 risk service evaluated at the cycle's first clock read while its inputs came from the later post-reconcile snapshot, so any cycle where more than 2 s separated the reads was refused `INPUT_INVALID` and could never place an order. The cycle now sets the evaluation instant from the fresh snapshot clock before any proposal is evaluated. A test with the real M04 service and a 3 s gap now submits; it fails without the fix.
+- **Order discovery (M06RR-02).** Listing accepts any bounded printable symbol (options, crypto) and a null submission time for foreign orders, so they are classified as `FOREIGN_ORDER` and `trade:stop` can still cancel this system's orders. Orders with the `td6-` prefix are still validated strictly, and a full page of 500 open orders fails closed instead of being truncated.
+- **Tests (M06RR-03).** New or replaced tests cover a definite 404 versus any other lookup failure, the response byte cap and request deadline (the earlier tests passed without them), submission failure, reconcile ordering, a stop set during reconciliation, incomplete own orders, the B1 budget, short positions, the same-session store query, the journal and sync settings, one request per decision, append-only cycles, resume without confirmation, and non-SUBMITTING submission.
+- **Owner controls (M06RR-04).** `trade:stop`, `trade:resume` and `trade:export` no longer require the brokerage reader; only `trade:status` reads positions. They still need the paper credentials, so `trade:control` refuses to start (before setting the stop flag) when no provider is configured as `ALPACA`.
+- **Documentation (M06RR-05).** The backtest caveats above.
+- **Probe script (M06RR-06).** The broken-variant probe script was moved out of the repository into the evidence folder (`td-m06-evidence\probes`), and the `eslint.config.js` change that ignored it was reverted.
+
+The second-remediation gate passed with 791 tests passed and 100 existing opt-in tests skipped.
+
+**Independent reverification of the second remediation (2026-12-15).** It returned `M06R2_VERIFIED_WITH_NON_BLOCKING_FINDINGS`: M06RR-01 to -06 are closed, the gate passed with 791 passed / 100 skipped, and every §4.2 broken variant is still detected. End to end with the real M04 service, cycles with 3 s and 20 s between the clock reads each submitted one order. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\remediation2-review\M06-REMEDIATION2-INDEPENDENT-REVIEW.md`.
+
+**Follow-up for M06R2-02 (2026-12-15), committed with the remediation as `9349ec1`.** Listing now also accepts foreign orders with an empty symbol or side (as multi-leg option orders can report), a client id containing spaces, or no filled quantity, so `trade:stop` can still cancel this system's orders while they are open. Orders with the `td6-` prefix remain strictly validated, including the filled quantity. Gate: 791 passed / 100 skipped (existing tests were extended; no test cases were added).
+
+**Known minor items (not fixed):**
+
+- **M06R2-01.** No test imports the `trade:cycle` or `trade:control` entry points, including the line that wires the evaluation time and the exit-code mapping. A few other mutations still survive: sizing from the first-read cash, the store's `expectedQuantity` validation, the `cycle_records` retention trigger, and dropping the caller's abort signal.
+- **M06R2-03.** The latest trade and the clock are read in parallel. If the trade's timestamp is more than 2 s ahead of the clock, M04 refuses the proposal (`INPUT_INVALID`) and that day's cycle places no order. This fails closed.
+- **M06R2-04.**
+  - The 30 s authorization freshness check measures an age of 0, because authorization runs at the same snapshot instant as the decision.
+  - Arming risk uses local wall time while evaluation uses the provider clock.
+  - A `td6-` order missing from the store is not cross-checked.
+- **M06RR-07 items unchanged.**
+  - A fill landing between the reconcile reads gives a transient `RECONCILE_MISMATCH`.
+  - Provider read failures are recorded as `SUBMISSION_UNCERTAIN`.
+  - Provider reads happen before the preflight checks.
+  - Buy affordability uses account-wide cash.
+
+**Independent review of the M06R2-02 follow-up (2026-12-15).** It returned `M06R2F_VERIFIED_WITH_NON_BLOCKING_FINDINGS` on `9349ec1`: exactly the claimed five files changed, the gate passed with 791 passed / 100 skipped, and all eight mutations of the follow-up were caught. Its three Info findings: a manually created order with a malformed `td6-` id makes `trade:stop` cancel nothing and exit 1 (the stop flag is still set; this predates the follow-up), and two record and commit-message wording points corrected here. The `9349ec1` commit message cites the second reverification without noting that it preceded the M06R2-02 follow-up; this record is the accurate account. Report: `C:\Users\blake\AppData\Local\Temp\td-m06-evidence\remediation3-review\M06R2-02-FOLLOWUP-REVIEW.md`.
+
+## Owner acceptance
+
+On 2026-12-15 the owner accepted M06 at `9349ec1`, with the known minor items above (M06R2-01, -03, -04, the M06R2F Info findings, and the unchanged M06RR-07 items) accepted as limitations. The acceptance makes no claim that the strategy is profitable; backtests remain hypotheses, and paper trading is the out-of-sample evidence. M06 is not merged to `main`; merging happens only at the owner's request. Live trading remains out of scope.

@@ -14,7 +14,9 @@ flowchart LR
   App --> Infra
 ```
 
-Planned module boundaries are market data (normalized observations), orchestration (workflow coordination), agents (untrusted research output), strategies (proposal policy), risk (deterministic authorization), portfolio (paper positions/accounting), execution (authorized paper orders), persistence (durable repositories), and reporting (metrics/benchmarks). These directories are deferred until implementation exists; no functionality is implied.
+Module boundaries are market data (normalized observations), strategies (proposal policy), risk (deterministic authorization), and M06 execution (authorized paper orders and reconciliation). M06 adds a pure execution authorizer under `core`, paper-only provider and SQLite adapters under `infrastructure`, and cycle/control orchestration under `app`; dependencies continue to point inward. Agents, broader portfolio modules and reporting remain future work.
+
+M06 execution is a separate authority boundary: proposal → durably recorded M04 decision → verified `ExecutionRequest` → persisted `SUBMITTING` state → fixed-host paper submission. Reconciliation precedes every cycle and uncertain submissions resolve by client order id without blind POST retries. See [ADR 0018](decisions/0018-paper-execution-authorization.md) and [ADR 0019](decisions/0019-execution-store-reconciliation.md).
 
 ## Lifecycle and events
 
