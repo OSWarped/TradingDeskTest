@@ -15,6 +15,7 @@ import {
   issueTarget,
   targetExhausted,
   targetKey,
+  targetNeedsBuy,
   targetReached,
   type StrategyTarget,
 } from '../core/execution/target.js';
@@ -25,7 +26,7 @@ import type { RiskMarketInputs, StoredDecision } from '../core/risk/contracts.js
 import type { ValidatedPolicy } from '../core/risk/policy.js';
 import { canonicalJson, digest, type CanonicalValue } from '../core/risk/canonical.js';
 import { parseInstant, secondsToNanos } from '../core/risk/instant.js';
-import { trendStrategy } from '../core/strategies/strategies.js';
+import { liveStrategy } from '../core/strategies/strategies.js';
 import type { RiskManagement } from './risk-management.js';
 
 export type CycleRefusal =
@@ -169,7 +170,7 @@ export function createTradingCycle(options: TradingCycleOptions) {
         )
       )
         return fail('RECONCILE_MISMATCH');
-      const strategy = trendStrategy('SPY', '100');
+      const strategy = liveStrategy();
       const view = new BarView(input.dataset, input.dataset.calendar.length - 1);
       const decision = strategy.decide(view);
       if (decision === null) return fail('NO_SIGNAL');
@@ -236,18 +237,16 @@ export function createTradingCycle(options: TradingCycleOptions) {
               limitBandBps,
             });
       const orders = latched ? needed.filter((order) => order.side === 'SELL') : needed;
-      const nothingToOrder = needed.length === 0 && ownOrders.length === 0;
       if (current.outcome !== 'OPEN') target = current;
       else if (ownOrders.length === 0 && targetReached(current, holdings))
         target = { ...current, outcome: 'COMPLETE' };
       else if (targetExhausted(current)) target = { ...current, outcome: 'EXPIRED' };
-      else if (nothingToOrder && !latched) target = { ...current, outcome: 'CONSTRAINED' };
+      else if (needed.length === 0 && ownOrders.length === 0 && !latched)
+        target = { ...current, outcome: 'CONSTRAINED' };
       // While latched, an unfilled buy never settles: an adopted target stays open, and
-      // a new one is not adopted, so it is sized afresh once the owner re-arms.
-      else {
-        const buysBlocked = latched && (nothingToOrder || orders.length < needed.length);
-        target = buysBlocked ? previous : current;
-      }
+      // a new one is not adopted, so it is sized afresh once the owner re-arms. Open
+      // orders do not count as held here, since they may never fill.
+      else target = latched && targetNeedsBuy(current, holdings) ? previous : current;
       // Save a new target before anything is submitted. Otherwise a crash after the
       // submission would leave an older, settled target in charge of changed holdings.
       if (orders.length > 0 && target !== null && previous?.key !== target.key)

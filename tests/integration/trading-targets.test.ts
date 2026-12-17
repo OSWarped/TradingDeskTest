@@ -426,6 +426,33 @@ describe('drawdown kill switch', () => {
     expect((await day('2026-12-03')).orders).toEqual(['BUY 45']);
   });
 
+  it('does not adopt a smaller target that an open buy would cover', async () => {
+    const { day, arm, store } = desk();
+    await day('2026-12-01', { signal: 'cash' });
+    // At 85,000 the new target is 38 shares, which the open order alone would reach.
+    await day('2026-12-02', { equity: '85000', openOrder: { side: 'BUY', quantity: '38' } });
+    expect(store.latestTarget()?.shares).toEqual({});
+    expect(arm('2026-12-02T16:00:00Z')).toBe(0);
+    expect((await day('2026-12-03')).orders).toEqual(['BUY 45']);
+  });
+
+  it('keeps trying an unfilled exit for longer than 20 sessions while latched', async () => {
+    const { day, store } = desk();
+    await day('2026-12-01');
+    await day('2026-12-02', { equity: '85000' });
+    for (let i = 3; i <= 27; i++)
+      expect(
+        (
+          await day(`2026-12-${String(i).padStart(2, '0')}`, {
+            equity: '85000',
+            signal: 'cash',
+            fill: '0',
+          })
+        ).orders,
+      ).toEqual(['SELL 45']);
+    expect(store.latestTarget()?.outcome).toBe('OPEN');
+  });
+
   it('latches on a day with no order, and keeps the position', async () => {
     const { day, control } = desk();
     await day('2026-12-01');

@@ -74,6 +74,9 @@ export function trendStrategy(symbol: string, smaDays: string): Strategy {
   });
 }
 
+/** The strategy the paper trade cycle runs (M06), shared with its measurement (M07). */
+export const liveStrategy = (): Strategy => trendStrategy('SPY', '100');
+
 /** Parse `SYM=w,SYM=w` (sorted, unique, weights summing to ≤ 1). */
 export function parseWeights(value: string): Readonly<Record<string, string>> {
   const result: Record<string, string> = {};
