@@ -116,4 +116,22 @@ On 2026-12-15 the owner signed M06 Amendment 01, changing SCHED from `E1` (owner
 
 ## Proposed follow-up: fixed targets and drawdown observation
 
-**Status: DRAFT, awaiting owner review (2026-12-16).** The owner asked for a draft of two fixes: the cycle resizes only when its target changes, and it applies the drawdown rule every cycle while still allowing strategy exits after the kill switch latches. See [ADR 0020](../architecture/decisions/0020-fixed-targets-and-drawdown-observation.md). On 2026-12-16 the owner also decided that the scheduled task stays enabled when the kill switch latches, replacing that one disable condition in Amendment 01, so strategy exits can still run. This applies once the change is merged. It has not been independently reviewed or accepted.
+**Status: DRAFT, awaiting owner review (2026-12-16).** The owner asked for a draft of two fixes: the cycle resizes only when its target changes, and it applies the drawdown rule every cycle while still allowing strategy exits after the kill switch latches. See [ADR 0020](../architecture/decisions/0020-fixed-targets-and-drawdown-observation.md). On 2026-12-16 the owner also decided that the scheduled task stays enabled when the kill switch latches, replacing that one disable condition in Amendment 01, so strategy exits can still run. This applies once the change is merged. It has not been accepted.
+
+**Independent review of `4d3731f` (2026-12-16).** The reviewer advised holding the merge until finding 1 was fixed, and found no bad interaction between the merged branches. The follow-up:
+
+- **Finding 1, High (fixed).** A crash after submitting an order could lose the new target, so an older settled target could later keep the system from trading. A new target is now saved before any order is submitted.
+- **Finding 2, Low (fixed).** Sessions blocked by the kill switch no longer count toward a target's 20 sessions.
+- **Finding 3, Low (fixed).** Sizing limits are compared by value, not by how they are written.
+- **Finding 4, Low (documented).** The cycle does not cancel a buy that is already open when the switch latches. See ADR 0020.
+- **Test gaps.** New tests cover the survivors the review listed. All 18 targeted broken versions are caught.
+
+The review also saw one 5-second timeout in `inspect-market.test.ts`, which these changes do not touch. It passed on the reviewer's second run.
+
+**Independent review of the follow-up (recorded 2026-12-17).** The reviewer checked the uncommitted follow-up and found no new High or Medium problem in the code. The response:
+
+- **Finding 1, Medium (tests only).** After merging `613cd3b` from `main`, four tests failed because they expected one cycle record and did not exclude the new `TARGET_ISSUED` record. The fix is a filter in one test helper, applied with that merge.
+- **Finding 2, Low (fixed).** A latched session could settle a part-filled buy as `CONSTRAINED` when the position cap fell below the holding. It now stays open and resumes after re-arming.
+- **Finding 3, Low (fixed).** New tests cover the five broken versions that got through.
+
+These last changes have not been independently reviewed.

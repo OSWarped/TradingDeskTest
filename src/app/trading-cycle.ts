@@ -185,9 +185,12 @@ export function createTradingCycle(options: TradingCycleOptions) {
       const session = input.sessionOpenAt.slice(0, 10);
       const key = targetKey(strategy, weights, options.policy.policy, options.strategyBudgetUsd);
       const previous = options.store.latestTarget();
+      // A session the kill switch is blocking does not use up the target's sessions.
       const current =
         previous?.key === key
-          ? continueTarget(previous, session)
+          ? latched
+            ? previous
+            : continueTarget(previous, session)
           : issueTarget(
               key,
               targetShares({
@@ -233,15 +236,25 @@ export function createTradingCycle(options: TradingCycleOptions) {
               limitBandBps,
             });
       const orders = latched ? needed.filter((order) => order.side === 'SELL') : needed;
+      const nothingToOrder = needed.length === 0 && ownOrders.length === 0;
       if (current.outcome !== 'OPEN') target = current;
       else if (ownOrders.length === 0 && targetReached(current, holdings))
         target = { ...current, outcome: 'COMPLETE' };
       else if (targetExhausted(current)) target = { ...current, outcome: 'EXPIRED' };
-      else if (needed.length === 0 && ownOrders.length === 0)
-        target = { ...current, outcome: 'CONSTRAINED' };
-      // A new target whose buys the kill switch blocks is not adopted, so it is sized
-      // afresh once the owner re-arms.
-      else target = orders.length < needed.length && previous?.key !== key ? previous : current;
+      else if (nothingToOrder && !latched) target = { ...current, outcome: 'CONSTRAINED' };
+      // While latched, an unfilled buy never settles: an adopted target stays open, and
+      // a new one is not adopted, so it is sized afresh once the owner re-arms.
+      else {
+        const buysBlocked = latched && (nothingToOrder || orders.length < needed.length);
+        target = buysBlocked ? previous : current;
+      }
+      // Save a new target before anything is submitted. Otherwise a crash after the
+      // submission would leave an older, settled target in charge of changed holdings.
+      if (orders.length > 0 && target !== null && previous?.key !== target.key)
+        options.store.recordCycle(`${cycleId}:target`, input.now, {
+          outcome: 'TARGET_ISSUED',
+          target,
+        });
       const initiatingEventId = digest({
         dataset: input.dataset.contentHash,
         strategy: strategy.id,

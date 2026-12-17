@@ -23,6 +23,12 @@ export interface StrategyTarget {
 const outcomes = ['OPEN', 'COMPLETE', 'CONSTRAINED', 'EXPIRED'] as const;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
+/** The same amount always gives the same text: `100000.00` and `100000` are equal. */
+function plainAmount(value: string): string {
+  const text = Decimal.parse(value).toString();
+  return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
+}
+
 /** Signal weights, strategy identity and the owner's sizing limits. Never price or equity. */
 export function targetKey(
   strategy: Strategy,
@@ -34,10 +40,10 @@ export function targetKey(
     strategy: strategy.id,
     version: strategy.version,
     parameters: { ...strategy.parameters },
-    weights: Object.fromEntries([...weights].map(([s, w]) => [s, w.toString()])),
-    maxPositionPct: policy.maxPositionPct,
-    cashReservePct: policy.cashReservePct,
-    budgetUsd,
+    weights: Object.fromEntries([...weights].map(([s, w]) => [s, plainAmount(w.toString())])),
+    maxPositionPct: plainAmount(policy.maxPositionPct),
+    cashReservePct: plainAmount(policy.cashReservePct),
+    budgetUsd: plainAmount(budgetUsd),
   });
 }
 

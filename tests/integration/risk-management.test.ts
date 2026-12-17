@@ -183,6 +183,64 @@ describe('risk management service', () => {
     expect(service.status().degraded).toBe(true);
   });
 
+  it('observes an account only when it is valid, fresh and durably saved', () => {
+    owner(['arm', '--actor', 'owner', '--reason', 'synthetic', '--confirm']);
+    const { account } = snapshot();
+    const service = composeRiskManagement(loadRiskConfig(env), loadConfig({}), logger(), () => T);
+    const observe = vi.fn((): never => {
+      throw new RiskStoreError('io');
+    });
+    const refused = { recorded: false, killSwitchLatched: true };
+    const summary = (change: Record<string, string>) => ({
+      ...account,
+      summary: { ...account.summary, ...change },
+    });
+    try {
+      expect(service.observeAccount({ ...account, asOf: at(-61n * second) })).toEqual(refused);
+      expect(service.observeAccount({ ...account, asOf: at(3n * second) })).toEqual(refused);
+      expect(service.observeAccount(summary({ currency: 'EUR' }))).toEqual(refused);
+      expect(service.observeAccount(summary({ equity: 'x' }))).toEqual(refused);
+      for (const asOf of [at(-60n * second), at(2n * second)])
+        expect(service.observeAccount({ ...account, asOf })).toEqual({
+          recorded: true,
+          killSwitchLatched: false,
+        });
+    } finally {
+      void service.resource.dispose();
+    }
+    const failing = createRiskManagement({
+      policy,
+      store: {
+        decide: () => {
+          throw new Error('unreachable');
+        },
+        observe,
+        prune: () => 0,
+        readDecision: () => null,
+        close: () => undefined,
+      },
+      executionMode: 'PAPER',
+      now: () => T,
+      newDecisionId: () => 'd',
+      logger: logger(),
+    });
+    expect(failing.observeAccount(account)).toEqual(refused);
+    expect(failing.status()).toEqual({ degraded: true });
+    // A failed store is not tried again.
+    expect(failing.observeAccount(account)).toEqual(refused);
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report an observation as recorded before the owner arms trading', () => {
+    const service = composeRiskManagement(loadRiskConfig(env), loadConfig({}), logger(), () => T);
+    try {
+      expect(service.observeAccount(snapshot().account).recorded).toBe(false);
+      expect(service.status()).toEqual({ degraded: false });
+    } finally {
+      void service.resource.dispose();
+    }
+  });
+
   it('refuses all proposals when the configuration is invalid at startup', () => {
     expect(() => loadRiskConfig({ ...env, RISK_MAX_POSITION_PCT: '' })).toThrow();
   });

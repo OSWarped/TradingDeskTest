@@ -131,6 +131,7 @@ interface Options {
   readonly positions?: readonly (readonly PortfolioPosition[])[];
   readonly openOrders?: readonly (readonly ProviderOrder[])[];
   readonly armed?: boolean;
+  readonly find?: PaperOrderPort['findByClientOrderId'];
 }
 const nth = <T>(values: readonly T[], call: number): T => {
   const value = values[Math.min(call, values.length - 1)];
@@ -195,7 +196,7 @@ function harness(options: Options = {}) {
   const submit = vi.fn((request: ExecutionRequest) => Promise.resolve(echo(request)));
   const orders: PaperOrderPort = {
     submit,
-    findByClientOrderId: vi.fn(() => Promise.resolve(null)),
+    findByClientOrderId: vi.fn(options.find ?? (() => Promise.resolve(null))),
     list: vi.fn(() => Promise.resolve(nth(options.openOrders ?? [[]], listCalls++))),
     cancel: vi.fn(() => Promise.resolve()),
   };
@@ -347,7 +348,9 @@ describe('trade:cycle command fresh snapshot (A0R-02, A0R-03)', () => {
     unrealizedProfitLoss: '0',
   });
   const cycleRecord = (h: ReturnType<typeof harness>) => {
-    const cycles = h.store.exportRecords().cycles as readonly { record_json: string }[];
+    const cycles = (
+      h.store.exportRecords().cycles as readonly { cycle_id: string; record_json: string }[]
+    ).filter((cycle) => !cycle.cycle_id.endsWith(':target'));
     expect(cycles).toHaveLength(1);
     return JSON.parse(cycles[0]?.record_json ?? '{}') as Record<string, unknown>;
   };
@@ -385,6 +388,61 @@ describe('trade:cycle command fresh snapshot (A0R-02, A0R-03)', () => {
       await expect(h.run()).resolves.toBe(1);
       expect(JSON.parse(h.lines[0] ?? '')).toEqual({ outcome: 'REFUSED', reason: 'FOREIGN_ORDER' });
       expect(h.submit).not.toHaveBeenCalled();
+    } finally {
+      h.close();
+    }
+  });
+
+  it('applies the drawdown rule to the fresh account read, not the first read', async () => {
+    // From the first read the peak would be 100,000, and 85,000 would then latch.
+    const fresh = { ...account, cash: '85000', equity: '85000', lastEquity: '85000' };
+    const h = harness({ accounts: [account, fresh] });
+    try {
+      await expect(h.run()).resolves.toBe(0);
+      expect(JSON.parse(h.lines[0] ?? '')).toMatchObject({ submitted: '1', reasons: [] });
+    } finally {
+      h.close();
+    }
+  });
+
+  it('resolves uncertain submissions and refreshes active orders before trading', async () => {
+    const earlier = (id: string): ExecutionRequest => ({
+      id: id as ExecutionRequest['id'],
+      proposalId: `p-${id}` as ExecutionRequest['proposalId'],
+      decisionRecordId: `d-${id}` as ExecutionRequest['decisionRecordId'],
+      strategyId: 'S-TREND' as ExecutionRequest['strategyId'],
+      initiatingEventId: 'e0' as ExecutionRequest['initiatingEventId'],
+      correlationId: 'c0' as ExecutionRequest['correlationId'],
+      portfolioId: 'paper-main' as ExecutionRequest['portfolioId'],
+      mode: 'PAPER',
+      authorizedAt: '2026-12-14T15:00:00Z',
+      clientOrderId: clientOrderId(`d-${id}`),
+      order: {
+        symbol: 'SPY',
+        side: 'BUY',
+        quantity: '5',
+        orderType: 'LIMIT',
+        limitPrice: '200',
+        timeInForce: 'DAY',
+      },
+    });
+    const active = earlier('active');
+    const h = harness({
+      positions: [[spy('5')]],
+      find: (id) =>
+        Promise.resolve(
+          id === active.clientOrderId
+            ? { ...echo(active), id: 'provider-0', filledQuantity: '5', status: 'filled' }
+            : null,
+        ),
+    });
+    h.store.persistAuthorized(earlier('uncertain'), '{}');
+    h.store.persistAuthorized(active, '{}');
+    h.store.markSubmitted('active', 'provider-0', '2026-12-14T15:00:01Z');
+    try {
+      await expect(h.run()).resolves.toBe(0);
+      expect(h.store.readRequest('uncertain')?.state).toBe('NOT_SUBMITTED');
+      expect(h.store.expectedQuantity('SPY')).toBe('5');
     } finally {
       h.close();
     }
