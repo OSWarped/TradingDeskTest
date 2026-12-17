@@ -1,6 +1,6 @@
 # Milestone 07: scorekeeping and dashboard (AI trader Stage 1)
 
-**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`.**
+**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A is built and awaits independent review. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
 
 Authorized under [AI trader: proposed scope](../proposals/AI-TRADER-SCOPE.md), Stage 1 only. Later on 2026-12-16 the owner added a view-only dashboard to Stage 1.
 
@@ -11,6 +11,18 @@ It is built in two parts, each tested and reviewed: **1A scorekeeping**, then **
 Is the paper account making money, and is it doing better than putting the same amount into SPY on the same day and leaving it there?
 
 It places no orders, changes no limits and uses no AI. A failure in either part must not affect trading.
+
+## Part 1A as built
+
+Differences from the plan below:
+
+- The trading and risk databases are copied as plain files instead of being read through the M06 export, so recording can never make a trade cycle fail.
+- Risk refusal reasons come from the copied cycle records. Individual M04 decision records are not copied.
+- `last_equity` is checked against cash and shares at the session's close, so a value that has not updated yet is refused.
+- A value recorded while an order is unsettled is marked unchecked. Run `trade:status` first to settle it.
+- The report also lists profit or loss for each sale.
+
+Still to confirm with the real paper account: the three items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
 
 # Part 1A: scorekeeping
 
