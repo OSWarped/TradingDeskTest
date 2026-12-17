@@ -1,6 +1,6 @@
 # ADR 0020: fixed share targets and per-cycle drawdown observation
 
-- Status: Proposed (awaiting owner review)
+- Status: Accepted (owner acceptance 2026-12-17 at `64a0e66`)
 - Date: 2026-12-16
 - Amends: ADR 0018 and ADR 0019 (M06 cycle behavior), ADR 0015 and ADR 0016 (where drawdown state is updated)
 

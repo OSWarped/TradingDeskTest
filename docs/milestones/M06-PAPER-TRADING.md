@@ -146,9 +146,9 @@ All 25 targeted mutations across the branch are caught, including the review's M
 
 On 2026-12-15 the owner signed M06 Amendment 01, changing SCHED from `E1` (owner runs the cycle by hand) to `E2`. The owner may now create a Windows Task Scheduler task that runs the cycle on weekdays at 9:50 am New York time, following the [scheduled cycle runbook](../operations/SCHEDULED-TRADE-CYCLE.md). The amendment adds documentation only: no code, script, dependency or limit changes. No agent creates, enables or runs the task. Every cycle guard is unchanged; closed days, early or late runs and repeat runs are still refused. The owner checks status daily for at least the first four weeks and disables the task on `SUBMISSION_UNCERTAIN`, `RECONCILE_MISMATCH`, `FOREIGN_ORDER` or a latched kill switch. Disabling the task returns M06 to `E1`.
 
-## Proposed follow-up: fixed targets and drawdown observation
+## Follow-up: fixed targets and drawdown observation
 
-**Status: DRAFT, awaiting owner review (2026-12-16).** The owner asked for a draft of two fixes: the cycle resizes only when its target changes, and it applies the drawdown rule every cycle while still allowing strategy exits after the kill switch latches. See [ADR 0020](../architecture/decisions/0020-fixed-targets-and-drawdown-observation.md). On 2026-12-16 the owner also decided that the scheduled task stays enabled when the kill switch latches, replacing that one disable condition in Amendment 01, so strategy exits can still run. This applies once the change is merged. It has not been accepted.
+**Status: ACCEPTED by the owner on 2026-12-17 at `64a0e66`, with ADR 0020.** The owner asked for a draft of two fixes: the cycle resizes only when its target changes, and it applies the drawdown rule every cycle while still allowing strategy exits after the kill switch latches. See [ADR 0020](../architecture/decisions/0020-fixed-targets-and-drawdown-observation.md). On 2026-12-16 the owner also decided that the scheduled task stays enabled when the kill switch latches, replacing that one disable condition in Amendment 01, so strategy exits can still run. This applies once the change is merged.
 
 **Independent review of `4d3731f` (2026-12-16).** The reviewer advised holding the merge until finding 1 was fixed, and found no bad interaction between the merged branches. The follow-up:
 
@@ -166,4 +166,9 @@ The review also saw one 5-second timeout in `inspect-market.test.ts`, which thes
 - **Finding 2, Low (fixed).** A latched session could settle a part-filled buy as `CONSTRAINED` when the position cap fell below the holding. It now stays open and resumes after re-arming.
 - **Finding 3, Low (fixed).** New tests cover the five broken versions that got through.
 
-These last changes have not been independently reviewed.
+**Independent review of `64a0e66` (recorded 2026-12-17).** The reviewer found the branch ready to merge, with no High or Medium findings. `npm run check` passed (853 passed, 100 skipped). Two Low findings are open and deferred until after the merge:
+
+- **Finding 1, Low (open).** While latched, an open buy that already covers a new, smaller target lets that target be adopted at the reduced equity. The system then buys less than intended after re-arming.
+- **Finding 2, Low (open).** No test fails if latched sessions count toward the 20-session limit. The code is correct; the missing case is a latched exit that stays unfilled for more than 20 sessions.
+
+The owner accepted the fixes and ADR 0020 on 2026-12-17 and directed the merge into `main`.
