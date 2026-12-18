@@ -37,19 +37,19 @@ Data files live outside the repository and are never committed.
 
 1. **First universe build** (rule U1 version 1, `universe-7f89ccd5…`). The owner's review found TSM (an ADR the name filter missed) and both Alphabet share classes. **Amendment 02** made rule U1 version 2: TSM excluded by symbol, one share class per issuer. The version-1 file no longer validates.
 2. **Universe rebuilt** under version 2. LULU and FISV replaced TSM and GOOG; the other 48 names are unchanged. The owner-reviewed file is `universe-527d3d314af9b7df.json`, content hash `527d3d314af9b7df892d07557fd3ae440e4c3446cf683cf6a84cd743cf65e80e`. The hash detects accidental change, not deliberate edits (M10R-03); `backtest:fetch --universe` prints `universeContentHash` so a fetch can be matched to this value.
-3. **Dataset fetched:** `dataset-30bc2e46c6691a4a…`, 50 members plus SPY, bars from 2020-07-27 (IEX's start) to 2026-11-30, holdout from 2024-12-01. IEX has no bars for NYSE-listed stocks on 2021-10-25, so S-MOM became version 2 with `maxMissing = 3`. The owner approved the change in the working session; Amendment 03 (draft, awaiting the owner's signature) records it (M10R-01).
+3. **Dataset fetched:** `dataset-30bc2e46c6691a4a…`, 50 members plus SPY, bars from 2020-07-27 (IEX's start) to 2026-11-30, holdout from 2024-12-01. IEX has no bars for NYSE-listed stocks on 2021-10-25, so S-MOM became version 2 with `maxMissing = 3`. The owner approved the change in the working session; Amendment 03 (signed 2026-12-18, selection G-3) records it (M10R-01).
 4. **Development run** `6314c4ac6b49548c` with the Stage 2 policy (10% position cap, 5% reserve, 12 positions, 2% daily loss, 15% drawdown, 25 orders per minute): S-MOM −20.18% against +85.18% for buy-and-hold SPY. The kill switch latched on 2022-02-04 and blocked every later order. A diagnostic run with the drawdown limit at 99% (`b53df426ef23a19b`, not a Stage 2 result) ended +15.33% with a 34.24% maximum drawdown.
 5. **Trend-filter variant** (S-MOM version 3, `trendDays=100` on SPY, off by default), owner-requested: run `20679a3256ea7a07` ended −15.59% (maximum drawdown 19.61%); the kill switch latched on 2022-01-20, the day after SPY closed below its 100-day average on 2022-01-19 (it had also dipped below for single sessions on 2021-09-30, 2021-10-04 and 2021-10-12). Needing 100 SPY closes, the filter held cash until 2020-12-15; the 147-session momentum lookback kept the strategy in cash until March 2021 in any case. The diagnostic at a 99% drawdown limit (`1e6b604cdc37475f`) ended −4.89% with a 33.30% maximum drawdown, worse than without the filter. The filter did not help on this period.
 
 Runs 2–5 were made with code committed afterwards (`b5b5e85`, `e74b5f3`). The independent reviewer re-ran all four offline at the clean head `e74b5f3` and got identical results. S-MOM version 4 (review fix M10R-02) changes only how a missing SPY bar is handled; SPY has no gaps in this dataset, so these results are unchanged.
 
-**Deviations put to the owner in Amendment 03 (draft):** the universe screen fetches raw bars in batches of up to 100 symbols per request on the approved bars endpoint, not one symbol per request as authorization §4.7 describes (M10R-05); the universe format is named `m10-universe-v1` in code, not `stage2-universe-v1` (M10R-06).
+**Deviations accepted in Amendment 03 (signed 2026-12-18, selection D-ACCEPT):** the universe screen fetches raw bars in batches of up to 100 symbols per request on the approved bars endpoint, not one symbol per request as authorization §4.7 describes (M10R-05); the universe format is named `m10-universe-v1` in code, not `stage2-universe-v1` (M10R-06).
 
 ## Not done yet
 
 - **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only).
 - **The P1 report** to the owner.
-- **Owner signature on Amendment 03**, then a re-review of the review fixes.
+- **Re-review** of the review fixes (`c56ba5d`) against Amendment 03 (signed 2026-12-18: G-3, T-KEEP-OFF, R-ACCEPT, D-ACCEPT).
 - **All P2 work:**
   - the multi-symbol cycle;
   - the M04 SELL-only rule;
@@ -73,7 +73,7 @@ The docs (README, ROADMAP, ARCHITECTURE) also get additive paragraphs away from 
 
 - **Baseline gate at `a221696`:** 853 passed / 100 skipped (evidence `gate-baseline-a221696.log`).
 - **U1 version 2:** `npm run check` exits 0 with 957 passed / 100 skipped (evidence `gate-p1-u1v2.log`). **S-MOM version 2** (`b5b5e85`): 965 passed / 100 skipped (`gate-p1-mom-v2.log`). **S-MOM version 3** (`e74b5f3`): 976 passed / 100 skipped (`gate-p1-mom-v3.log`, `gate-p1-commit3.log`); probe P17 (mid-month exit ignored) was caught (`defect-probes-mom-v3.log`). Two more defect probes (symbol exclusion ignored, share classes not merged) were caught (`defect-probes-u1v2.log`).
-- **Independent review of `e74b5f3`:** no blocking findings; one major (M10R-01, missing amendment) and six minor or nit findings (report `review-p1-e74b5f3.md`). Fixed in the working tree: M10R-02 (trend gaps), M10R-03 (stricter universe validation; hash printed on fetch), M10R-04 (this record), M10R-07 (tests). M10R-01, -05 and -06 go to the owner in Amendment 03.
+- **Independent review of `e74b5f3`:** no blocking findings; one major (M10R-01, missing amendment) and six minor or nit findings (report `review-p1-e74b5f3.md`). Fixed in the working tree: M10R-02 (trend gaps), M10R-03 (stricter universe validation; hash printed on fetch), M10R-04 (this record), M10R-07 (tests). M10R-01, -05 and -06 are settled by Amendment 03, signed 2026-12-18.
 - **P1 code gate at `a293d90`:** `npm run check` exits 0 with 947 passed / 100 skipped. The 94 new tests are in 4 new files, plus 2 tests added to the dataset tests. No existing test was changed except for those additions (evidence `gate-p1-wip-3.log`).
 - **Defect probes:** 14 deliberate defects, each caught by its tests, with the sources restored afterwards (evidence `defect-probes-p1.log`):
   - momentum ignoring the skip window, gaps or exclusions;
