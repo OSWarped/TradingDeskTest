@@ -14,8 +14,9 @@ import { symbolPattern } from '../risk/policy.js';
  * the run's history, which has no previous day to compare), every dataset
  * symbol not in `exclude` is scored by its return from close[t − L − S] to
  * close[t − S], where L is `lookbackDays` and S is `skipDays`. A symbol needs a
- * bar on every one of those L + S + 1 sessions, today included; symbols with a
- * gap are skipped for that month. The top `topK` by score (ties by symbol) get
+ * bar today and on both of those sessions, and may miss at most `maxMissing` of
+ * the L + S + 1 sessions from t − L − S to today (a provider gap such as IEX's
+ * missing NYSE day 2021-10-25); symbols with more gaps are skipped that month. The top `topK` by score (ties by symbol) get
  * an equal target weight of 1/K, truncated to 12 places; everything else is
  * zero. With fewer than K scored symbols, the scored ones still get 1/K each
  * and the rest stays in cash. Between rebalances the target is kept.
@@ -28,6 +29,7 @@ export const momentumDefaults = Object.freeze({
   lookbackDays: '126',
   skipDays: '21',
   exclude: 'SPY',
+  maxMissing: '3',
 });
 
 function integerParameter(value: string | undefined, min: number, max: number): number {
@@ -56,11 +58,13 @@ export function momentumStrategy(parameters: {
   readonly lookbackDays?: string;
   readonly skipDays?: string;
   readonly exclude?: string;
+  readonly maxMissing?: string;
 }): Strategy {
   const topK = integerParameter(parameters.topK, 1, 60);
   const lookback = integerParameter(parameters.lookbackDays, 1, 1000);
   const skip = integerParameter(parameters.skipDays, 0, 250);
   const exclude = excludeParameter(parameters.exclude);
+  const maxMissing = integerParameter(parameters.maxMissing, 0, 250);
   const weight = Decimal.parse('1')
     .divide(Decimal.parse(String(topK)), 12, 'TOWARD_ZERO')
     .toString()
@@ -69,12 +73,13 @@ export function momentumStrategy(parameters: {
 
   return Object.freeze({
     id: 'S-MOM',
-    version: '1',
+    version: '2',
     parameters: Object.freeze({
       topK: String(topK),
       lookbackDays: String(lookback),
       skipDays: String(skip),
       exclude: exclude.join(','),
+      maxMissing: String(maxMissing),
     }),
     decide(view: BarView): StrategyDecision | null {
       const today = view.today;
@@ -84,10 +89,11 @@ export function momentumStrategy(parameters: {
       if (today >= span) {
         for (const symbol of view.symbols) {
           if (exclude.includes(symbol)) continue;
-          let complete = true;
-          for (let index = today - span; index <= today && complete; index++)
-            if (!view.bar(symbol, index)) complete = false;
-          if (!complete) continue;
+          if (!view.bar(symbol, today)) continue;
+          let missing = 0;
+          for (let index = today - span; index <= today && missing <= maxMissing; index++)
+            if (!view.bar(symbol, index)) missing++;
+          if (missing > maxMissing) continue;
           const start = view.bar(symbol, today - span)?.close;
           const end = view.bar(symbol, today - skip)?.close;
           if (!start || !end) continue;

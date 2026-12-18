@@ -19,13 +19,20 @@ export const universeFormat = 'm10-universe-v1';
 
 export const universeRule = Object.freeze({
   id: 'U1',
-  version: '1',
+  version: '2',
   exchanges: Object.freeze(['NASDAQ', 'NYSE'] as const),
   selectionDate: '2020-10-23',
   windowSessions: 60,
   minBarsInWindow: 54,
   minClose: '5',
   size: 50,
+  /**
+   * Foreign issuers whose provider name lacks depositary words, found in the
+   * owner's review of the first U1 list (M10 Amendment 02). Excluded as ADRs.
+   */
+  excludedSymbols: Object.freeze(['TSM'] as const),
+  /** Keep only the most-traded share class of one issuer (e.g. GOOGL over GOOG). */
+  oneShareClassPerIssuer: true,
 });
 
 export type UniverseRule = typeof universeRule;
@@ -90,6 +97,8 @@ export interface UniverseCounts {
   readonly insufficientHistory: number;
   readonly belowMinClose: number;
   readonly eligible: number;
+  readonly excludedBySymbol: number;
+  readonly duplicateShareClass: number;
 }
 
 export interface UniverseContent {
@@ -103,6 +112,8 @@ export interface UniverseContent {
     readonly minBarsInWindow: number;
     readonly minClose: string;
     readonly size: number;
+    readonly excludedSymbols: readonly string[];
+    readonly oneShareClassPerIssuer: boolean;
     readonly nameExclusions: Readonly<Record<ExclusionCategory, string>>;
   };
   readonly provider: string;
@@ -134,6 +145,8 @@ export function ruleRecord(): UniverseContent['rule'] {
     minBarsInWindow: universeRule.minBarsInWindow,
     minClose: universeRule.minClose,
     size: universeRule.size,
+    excludedSymbols: [...universeRule.excludedSymbols],
+    oneShareClassPerIssuer: universeRule.oneShareClassPerIssuer,
     nameExclusions: {
       fund: nameExclusions.fund.source,
       depositary: nameExclusions.depositary.source,
@@ -160,9 +173,29 @@ function exclusionOf(name: string): ExclusionCategory | null {
   return null;
 }
 
-/** Whether an asset can qualify before its bars are known (tradable, not name-excluded). */
+const excludedSymbolSet: ReadonlySet<string> = new Set(universeRule.excludedSymbols);
+
+/**
+ * The issuer part of an asset name: the text before any share-class words,
+ * lower-cased with punctuation removed. "Alphabet Inc. Class A Common Stock"
+ * and "Alphabet Inc. Class C Capital Stock" both give "alphabetinc".
+ */
+export function issuerKey(name: string): string {
+  const head = name.split(/\bclass\b/i)[0] ?? '';
+  return head
+    .replace(/\b(?:common|capital|ordinary)\s+(?:stock|shares)\b.*$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/** Whether an asset can qualify before its bars are known (tradable, not excluded). */
 export function isScreenCandidate(asset: EquityAsset): boolean {
-  return asset.tradable && symbolPattern.test(asset.symbol) && exclusionOf(asset.name) === null;
+  return (
+    asset.tradable &&
+    symbolPattern.test(asset.symbol) &&
+    !excludedSymbolSet.has(asset.symbol) &&
+    exclusionOf(asset.name) === null
+  );
 }
 
 /** Apply rule U1. Throws `UniverseError`; never returns a short list. */
@@ -174,6 +207,7 @@ export function selectUniverse(input: ScreenInput): UniverseContent {
   let notTradable = 0;
   let insufficientHistory = 0;
   let belowMinClose = 0;
+  let excludedBySymbol = 0;
   const seen = new Set<string>();
   const eligible: Omit<UniverseMember, 'rank'>[] = [];
 
@@ -183,6 +217,10 @@ export function selectUniverse(input: ScreenInput): UniverseContent {
     seen.add(asset.symbol);
     if (!asset.tradable) {
       notTradable++;
+      continue;
+    }
+    if (excludedSymbolSet.has(asset.symbol)) {
+      excludedBySymbol++;
       continue;
     }
     const category = exclusionOf(asset.name);
@@ -222,13 +260,22 @@ export function selectUniverse(input: ScreenInput): UniverseContent {
     });
   }
 
-  if (eligible.length < universeRule.size) throw new UniverseError('size');
   eligible.sort(
     (a, b) =>
       Decimal.parse(b.averageDollarVolume).compare(Decimal.parse(a.averageDollarVolume)) ||
       (a.symbol < b.symbol ? -1 : 1),
   );
-  const members = eligible
+  const issuers = new Set<string>();
+  const distinct = eligible.filter((member) => {
+    const key = issuerKey(member.name);
+    if (key === '') return true;
+    if (issuers.has(key)) return false;
+    issuers.add(key);
+    return true;
+  });
+  const duplicateShareClass = eligible.length - distinct.length;
+  if (distinct.length < universeRule.size) throw new UniverseError('size');
+  const members = distinct
     .slice(0, universeRule.size)
     .map((member, index) => Object.freeze({ rank: index + 1, ...member }));
 
@@ -245,7 +292,9 @@ export function selectUniverse(input: ScreenInput): UniverseContent {
       excludedByName: excluded,
       insufficientHistory,
       belowMinClose,
-      eligible: eligible.length,
+      eligible: distinct.length,
+      excludedBySymbol,
+      duplicateShareClass,
     },
     members: Object.freeze(members),
     limitation: universeLimitation,

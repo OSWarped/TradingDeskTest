@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EquityAsset } from '../../src/core/contracts/provider-readers.js';
 import {
   isScreenCandidate,
+  issuerKey,
   nameExclusions,
   screenWindow,
   selectUniverse,
@@ -93,6 +94,8 @@ describe('universe rule U1', () => {
       insufficientHistory: 1,
       belowMinClose: 1,
       eligible: 56,
+      excludedBySymbol: 0,
+      duplicateShareClass: 0,
     });
     expect(content.window).toEqual({ start: window[0], end: '2020-10-23', sessions: 60 });
     expect(content.rule.size).toBe(50);
@@ -136,6 +139,72 @@ describe('universe rule U1', () => {
     const content = selectUniverse(input(assets, map));
     expect(content.members.map((member) => member.symbol)).not.toContain('LATE');
     expect(content.counts.insufficientHistory).toBe(1);
+  });
+
+  it('excludes the listed foreign issuers by symbol, whatever their name says', () => {
+    const { assets, map } = population(51);
+    assets.push(asset('TSM', 'Taiwan Semiconductor Manufacturing Company Ltd.'));
+    map.set('TSM', bars('100', '9999999'));
+    expect(universeRule.excludedSymbols).toEqual(['TSM']);
+    expect(isScreenCandidate(asset('TSM', 'Taiwan Semiconductor Manufacturing Company Ltd.'))).toBe(
+      false,
+    );
+    const content = selectUniverse(input(assets, map));
+    expect(content.members.map((member) => member.symbol)).not.toContain('TSM');
+    expect(content.counts.excludedBySymbol).toBe(1);
+    expect(content.counts.eligible).toBe(51);
+    expect(content.rule.excludedSymbols).toEqual(['TSM']);
+  });
+
+  it('keeps only the most-traded share class of an issuer and fills the list from below', () => {
+    const { assets, map } = population(51);
+    assets.push(
+      asset('GOOGL', 'Alphabet Inc. Class A Common Stock'),
+      asset('GOOG', 'Alphabet Inc. Class C Capital Stock'),
+    );
+    map.set('GOOGL', bars('1500', '90000'));
+    map.set('GOOG', bars('1500', '60000'));
+    const content = selectUniverse(input(assets, map));
+    const symbols = content.members.map((member) => member.symbol);
+    expect(symbols[0]).toBe('GOOGL');
+    expect(symbols).not.toContain('GOOG');
+    // 51 fixtures + GOOGL = 52 distinct; S000 and S001 miss the cut. Without the merge GOOG would push S002 out too.
+    expect(symbols.at(-1)).toBe('S002');
+    expect(content.counts.duplicateShareClass).toBe(1);
+    expect(content.counts.eligible).toBe(52);
+    expect(content.rule.oneShareClassPerIssuer).toBe(true);
+  });
+
+  it('refuses a list that falls short after share classes are merged', () => {
+    // 48 + 2 = 50 eligible listings, but only 49 distinct issuers.
+    const { assets, map } = population(48);
+    assets.push(
+      asset('FOXA', 'Fox Corporation Class A Common Stock'),
+      asset('FOX', 'Fox Corporation Class B Common Stock'),
+    );
+    map.set('FOXA', bars('30', '1000'));
+    map.set('FOX', bars('30', '1000'));
+    expect(() => selectUniverse(input(assets, map))).toThrow(
+      expect.objectContaining({ category: 'size' }) as Error,
+    );
+  });
+
+  it.each([
+    ['Alphabet Inc. Class A Common Stock', 'alphabetinc'],
+    ['Alphabet Inc. Class C Capital Stock', 'alphabetinc'],
+    ['BERKSHIRE HATHAWAY Class B', 'berkshirehathaway'],
+    ['Apple Inc. Common Stock', 'appleinc'],
+    ['Visa Inc.', 'visainc'],
+    ['Lowe' + "'" + 's Companies Inc.', 'lowescompaniesinc'],
+  ])('derives the issuer of %s as %s', (name, key) => {
+    expect(issuerKey(name)).toBe(key);
+  });
+
+  it('does not merge different issuers that share words', () => {
+    expect(issuerKey('Bank of America Corporation')).not.toBe(issuerKey('America Movil'));
+    expect(issuerKey('Meta Platforms, Inc. Class A Common Stock')).not.toBe(
+      issuerKey('Meta Materials Inc. Common Stock'),
+    );
   });
 
   it('refuses a short list rather than returning fewer than 50 members', () => {

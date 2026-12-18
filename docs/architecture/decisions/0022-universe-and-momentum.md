@@ -15,7 +15,8 @@ The exploration backtests of 2026-12-17 used a hand-picked list of today's large
 ## Decision
 
 1. **Universe rule U1 (`src/core/universe`).** A pure function of three inputs: the active NYSE and NASDAQ equity list, a session calendar taken from SPY's daily bars, and raw (unadjusted) daily IEX bars.
-   - **Excluded:** non-tradeable assets; names matching fixed fund, depositary and non-common-share patterns; symbols with fewer than 54 bars in the 60 sessions ending on 2020-10-23, or no bar on that date; closes below $5.
+   - **Excluded:** non-tradeable assets; names matching fixed fund, depositary and non-common-share patterns; symbols with fewer than 54 bars in the 60 sessions ending on 2020-10-23, or no bar on that date; closes below $5; and the symbols in a fixed, owner-reviewed list of foreign issuers whose provider name lacks depositary words (rule version 2, M10 Amendment 02: `TSM`).
+   - **One share class per issuer (rule version 2).** After ranking, a listing whose issuer (its name before any "Class" or "Common/Capital Stock" words, lower-cased, punctuation removed) already appears higher is dropped, and the list fills from below. For example, GOOGL is kept and GOOG dropped.
    - **Ranking:** the remaining stocks are ranked by average dollar volume (close × volume, averaged over the bars present, rounded HALF_EVEN to cents), with ties broken by symbol. The top 50 are kept, and fewer than 50 eligible is refused.
    - **Output:** the document `m10-universe-v1` records the rule, exclusion counts, the window and each member's reason (rank, close, average dollar volume, bars). It is hashed over canonical JSON, without the fetch time.
 2. **Point-in-time, frozen.** Ranking on 2020 data, not today's, reduces hindsight. The list is frozen and never re-screened within the trial.
@@ -26,16 +27,16 @@ The exploration backtests of 2026-12-17 used a hand-picked list of today's large
 4. **Batch bars.** A new reader method on the already-approved bars endpoint takes 1–100 sorted symbols and up to 10,000 bars per page. It checks that only requested symbols appear, that each symbol's bars ascend and stay in range, and that the page limit and token rules hold. The command also checks ordering across pages.
 5. **S-MOM (`src/core/strategies/momentum.ts`).**
    - **When:** on the first session of each month.
-   - **Scoring:** each non-excluded symbol with a bar on every session from t − L − S to t is scored by close[t − S] ÷ close[t − L − S] − 1.
+   - **Scoring:** each non-excluded symbol with bars on t − L − S, t − S and t, and at most maxMissing missing sessions from t − L − S to t, is scored by close[t − S] ÷ close[t − L − S] − 1.
    - **Picks:** the top K (ties by symbol) get 1/K each, truncated to 12 places. Everything else is cash.
-   - **Defaults:** K = 10, L = 126, S = 21, exclude = SPY.
+   - **Defaults:** K = 10, L = 126, S = 21, exclude = SPY, maxMissing = 3 (strategy version 2). The tolerance exists because IEX has no bars for NYSE-listed stocks on 2021-10-25; requiring every session would leave all NYSE members unscored for about six months.
    - **Purity:** decimal-only, with no clock or I/O, behind the M05 `Strategy` contract.
 6. **M05 datasets** may hold 60 symbols: 50 members, the benchmark and headroom. `backtest:fetch --universe <file>` validates a universe file's hash and fetches its members plus SPY.
 
 ## Consequences
 
 - **Survivorship bias.** The candidate pool is today's asset list, so companies delisted since 2020 are missing. Every universe document states this.
-- **Imperfect name exclusions.** An ADR or fund whose name lacks the listed words can pass, so the owner reviews the member list. Some ordinary companies with "Trust" in their name are excluded.
+- **Imperfect name exclusions.** An ADR or fund whose name lacks the listed words can pass, so the owner reviews the member list. The first build found one (TSM), now excluded by symbol. Some ordinary companies with "Trust" in their name are excluded.
 - **IEX volume only.** IEX volume is a small share of consolidated volume, so ranks reflect IEX activity.
 - **Rebalance load.** A monthly rebalance at K = 10 can need up to 20 orders. The P2 risk policy must allow that (M10 §4.4).
 - **No trading in P1.** Paper trading of S-MOM, the SELL-only rule, the sector cap and the account isolation are P2 work.

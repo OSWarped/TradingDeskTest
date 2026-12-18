@@ -29,7 +29,7 @@ function series(base: string, overrides: Readonly<Record<number, string | null>>
   });
 }
 
-const L2S1 = { topK: '2', lookbackDays: '2', skipDays: '1', exclude: 'SPY' };
+const L2S1 = { topK: '2', lookbackDays: '2', skipDays: '1', exclude: 'SPY', maxMissing: '0' };
 
 describe('S-MOM decision timing', () => {
   const data = dataset({
@@ -90,7 +90,7 @@ describe('S-MOM decision timing', () => {
 });
 
 describe('S-MOM scoring edge cases', () => {
-  it('skips a symbol with any gap in the L + S + 1 sessions', () => {
+  it('skips a symbol with any gap in the L + S + 1 sessions when maxMissing = 0', () => {
     const gapped = dataset({
       AAA: series('10', { 19: '13' }),
       BBB: series('10', { 18: null, 19: '12' }),
@@ -100,6 +100,45 @@ describe('S-MOM scoring edge cases', () => {
     expect(momentumStrategy(L2S1).decide(new BarView(gapped, FEB))?.weights).toEqual({
       AAA: '0.5',
       CCC: '0.5',
+    });
+  });
+
+  describe('with a gap tolerance', () => {
+    // L = 4, S = 1: window t − 5 … t = indexes 15 … 20; score close[15] → close[19].
+    const L4S1 = { topK: '3', lookbackDays: '4', skipDays: '1', exclude: 'SPY', maxMissing: '2' };
+    const decide = (specs: Record<string, (BarSpec | null)[]>) =>
+      momentumStrategy(L4S1).decide(new BarView(dataset({ ...specs, SPY: series('10') }), FEB))
+        ?.weights;
+
+    it('scores a symbol missing up to maxMissing sessions between the end points', () => {
+      expect(
+        decide({
+          AAA: series('10', { 16: null, 17: null, 19: '13' }),
+          BBB: series('10', { 18: null, 19: '12' }),
+        }),
+      ).toEqual({ AAA: '0.333333333333', BBB: '0.333333333333' });
+    });
+
+    it('skips a symbol missing more than maxMissing sessions', () => {
+      expect(
+        decide({
+          AAA: series('10', { 16: null, 17: null, 18: null, 19: '13' }),
+          BBB: series('10', { 19: '12' }),
+        }),
+      ).toEqual({ BBB: '0.333333333333' });
+    });
+
+    it.each([
+      ['the start session t − L − S', 15],
+      ['the end session t − S', 19],
+      ['today', FEB],
+    ])('skips a symbol missing %s, whatever the tolerance', (_name, index) => {
+      expect(
+        decide({
+          AAA: series('10', { 19: '13', [index]: null }),
+          BBB: series('10', { 19: '12' }),
+        }),
+      ).toEqual({ BBB: '0.333333333333' });
     });
   });
 
@@ -153,14 +192,17 @@ describe('S-MOM parameters', () => {
       lookbackDays: '126',
       skipDays: '21',
       exclude: 'SPY',
+      maxMissing: '3',
     });
     const strategy = createStrategy('S-MOM');
     expect(strategy.id).toBe('S-MOM');
+    expect(strategy.version).toBe('2');
     expect(strategy.parameters).toEqual({
       topK: '10',
       lookbackDays: '126',
       skipDays: '21',
       exclude: 'SPY',
+      maxMissing: '3',
     });
   });
 
@@ -176,6 +218,9 @@ describe('S-MOM parameters', () => {
     { exclude: 'spy' },
     { exclude: 'SPY,SPY' },
     { exclude: 'SPY,' },
+    { maxMissing: '-1' },
+    { maxMissing: '251' },
+    { maxMissing: '1.5' },
   ])('refuses invalid parameters %j', (override) => {
     expect(() => createStrategy('S-MOM', override)).toThrow(StrategyError);
   });

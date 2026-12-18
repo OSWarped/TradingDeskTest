@@ -15,7 +15,7 @@
 | --------------------------- | ------------------------------------------------------------------------------------- |
 | ID / BASE / PHASE           | M10; BR2-P1 (Amendment 01); P1 and P2, with P2 gated on the owner                     |
 | ACCT                        | A1: a separate Alpaca paper account, stores and risk state (P2)                       |
-| UNIV                        | U1-50: rule U1, N = 50, selection date 2020-10-23                                     |
+| UNIV                        | U1-50: rule U1, N = 50, selection date 2020-10-23; version 2 per Amendment 02         |
 | STRAT                       | MOM-10: K = 10, L = 126, S = 21, monthly, equal weight                                |
 | DD / SECT / CORP            | 15% kill switch; 30% sector cap; C1, with a degraded-symbol block after 3 cycles (P2) |
 | CYCLE / DATA / SCORE        | 22 orders per cycle; `GET /v2/assets` approved; SC1 M07 extension (P2)                |
@@ -31,10 +31,19 @@
 - **M05 datasets:** up to 60 symbols. `backtest:fetch --universe <file>` fetches a hash-checked universe's members plus SPY.
 - **`universe:build` command:** `npm run universe:build -- --out <dir>`. It is owner-invoked and read-only, and it prints only file names, hashes, member symbols and counts.
 
+## P1 real-data step so far (2026-12-18, owner-approved, outside 9:40–10:10 am ET)
+
+Data files live outside the repository and are never committed.
+
+1. **First universe build** (rule U1 version 1, universe-7f89ccd5…). The owner's review found TSM (an ADR the name filter missed) and both Alphabet share classes. **Amendment 02** made rule U1 version 2: TSM excluded by symbol, one share class per issuer. The version-1 file no longer validates.
+2. **Universe rebuilt** under version 2: universe-527d3d314af9b7df…. LULU and FISV replaced TSM and GOOG; the other 48 names are unchanged.
+3. **Dataset fetched:** dataset-30bc2e46c6691a4a…, 50 members plus SPY, bars from 2020-07-27 (IEX's start) to 2026-11-30, holdout from 2024-12-01. IEX has no bars for NYSE-listed stocks on 2021-10-25, so S-MOM became version 2 with maxMissing = 3 (the owner approved the change).
+4. **Development run** 6314c4ac6b49548c with the Stage 2 policy (10% position cap, 5% reserve, 12 positions, 2% daily loss, 15% drawdown, 25 orders per minute): S-MOM −20.18% against +85.18% for buy-and-hold SPY. The kill switch latched on 2022-02-04 and blocked every later order. A diagnostic run with the drawdown limit at 99% (53df426ef23a19b, not a Stage 2 result) ended +15.33% with a 34.24% maximum drawdown.
+
 ## Not done yet
 
-- **P1 real-data step (V1).** One universe build, one dataset fetch, then one development run (2020-10-23 to 2024-11-29) and one holdout run (2024-12-01 to the latest completed month). Each happens at a time the owner approves, outside 9:40–10:10 am ET.
-- **Owner review** of the 50-name list, then the P1 report.
+- **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only).
+- **The P1 report** to the owner.
 - **Independent review** of P1.
 - **All P2 work:**
   - the multi-symbol cycle;
@@ -58,6 +67,7 @@ The docs (README, ROADMAP, ARCHITECTURE) also get additive paragraphs away from 
 ## Verification
 
 - **Baseline gate at `a221696`:** 853 passed / 100 skipped (evidence `gate-baseline-a221696.log`).
+- **U1 version 2 and S-MOM version 2:** `npm run check` exits 0 with 965 passed / 100 skipped (evidence `gate-p1-u1v2.log`, `gate-p1-mom-v2.log`). Two more defect probes (symbol exclusion ignored, share classes not merged) were caught (`defect-probes-u1v2.log`).
 - **P1 code gate:** `npm run check` exits 0 with 947 passed / 100 skipped. The 94 new tests are in 4 new files, plus 2 tests added to the dataset tests. No existing test was changed except for those additions (evidence `gate-p1-wip-3.log`).
 - **Defect probes:** 14 deliberate defects, each caught by its tests, with the sources restored afterwards (evidence `defect-probes-p1.log`):
   - momentum ignoring the skip window, gaps or exclusions;
