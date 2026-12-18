@@ -1,6 +1,6 @@
 # M10 P1 report: a 50-stock list and a momentum backtest
 
-**Date:** 2026-12-18 · **Branch:** `feature/m10-multi-stock` at `6d8e304` · **Status:** for the owner's decision. Not owner-accepted. The holdout has not been run.
+**Date:** 2026-12-18 · **Branch:** `feature/m10-multi-stock` at `6d8e304` · **Status:** P1 accepted by the owner on 2026-12-18 as working tooling. The holdout was left unused by owner decision.
 
 ## Bottom line
 
@@ -96,3 +96,7 @@ Counting only from March 2021, when the strategy started picking, the comparison
 3. **P2 (paper trading many stocks).** Recommended: **don't start P2 with S-MOM.** P2 still needs M07 merged and your separate go-ahead. A different strategy idea can be tested with the P1 tooling first. Any new strategy or rule change needs its own amendment and development run before the holdout.
 
 Your live paper trading stays as it is: SPY with the 100-day trend rule, unaffected by M10.
+
+## Owner decision
+
+On 2026-12-18 the owner (OSWarped) accepted P1 as working tooling and left the holdout unused, directing in the working session: "accept P1 and leave the holdout unused". Decisions 1 and 2 were taken as recommended. On decision 3, P2 has not started and S-MOM is not approved for it.

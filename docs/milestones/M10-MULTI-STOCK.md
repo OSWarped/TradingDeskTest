@@ -1,6 +1,6 @@
 # Milestone 10 — Multi-Stock Rule-Based Paper Trading
 
-**Status: P1 IN PROGRESS on `feature/m10-multi-stock`. Independently reviewed at `e74b5f3` and re-reviewed at `3c7f497` (no blocking findings; not owner-accepted). Holdout not run. P2 not started.**
+**Status: P1 ACCEPTED by the owner on 2026-12-18 as working tooling (`feature/m10-multi-stock`, not merged). Independently reviewed at `e74b5f3` and re-reviewed at `3c7f497`, no blocking findings. Holdout left unused by owner decision. S-MOM is not approved for P2. P2 not started.**
 
 - **Authorization:** signed by the owner (OSWarped) on 2026-12-18 (`STAGE2-AUTHORIZATION.md`), with Amendment 01 (`M10-AMENDMENT-01.md`), both in `%TEMP%\td-stage2-authorization`.
 - **Amendment 01:** BASE `BR2-P1` and IMPL `S1`.
@@ -45,11 +45,16 @@ The four development runs in items 4 and 5 were made with code committed afterwa
 
 **Deviations accepted in Amendment 03 (signed 2026-12-18, selection D-ACCEPT):** the universe screen fetches raw bars in batches of up to 100 symbols per request on the approved bars endpoint, not one symbol per request as authorization §4.7 describes (M10R-05); the universe format is named `m10-universe-v1` in code, not `stage2-universe-v1` (M10R-06).
 
+## Owner decision (2026-12-18)
+
+On 2026-12-18 the owner (OSWarped) accepted P1 as working tooling and left the holdout unused, directing in the working session: "accept P1 and leave the holdout unused". The decision follows the [P1 report](M10-P1-REPORT.md). Acceptance covers the tooling (stock-list rule, universe build, dataset fetch, S-MOM backtests); it makes no claim that S-MOM or any strategy is profitable.
+
+- **Holdout:** unused. The 2024-12-01 to 2026-11-30 holdout of `dataset-30bc2e46c6691a4a…` stays unseen, kept for a future strategy that first does well on the development period. Any such strategy, and any use of the trend filter (Amendment 03, T-KEEP-OFF), needs its own amendment.
+- **P2:** not started, and not to start with S-MOM. P2 still needs the M07 Part 1A merge and a separate owner go-ahead.
+- **Merge:** the branch is not merged to `main`; merging is a separate owner decision.
+
 ## Not done yet
 
-- **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only). Under Amendment 03 (T-KEEP-OFF), using the trend filter in the holdout or in P2 needs a further amendment.
-- **Owner decision on the [P1 report](M10-P1-REPORT.md)** (2026-12-18): holdout, P1 acceptance, P2.
-- **Owner decision** on the re-review fixes (M10RR-01..04), then on accepting P1.
 - **All P2 work:**
   - the multi-symbol cycle;
   - the M04 SELL-only rule;
