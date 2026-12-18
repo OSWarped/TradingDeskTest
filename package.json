@@ -18,6 +18,7 @@
     "risk:control": "node --env-file-if-exists=.env --import tsx src/risk-control.ts",
     "backtest:fetch": "node --env-file-if-exists=.env --import tsx src/backtest-fetch.ts",
     "backtest:run": "node --import tsx src/backtest-run.ts",
+    "universe:build": "node --env-file-if-exists=.env --import tsx src/universe-build.ts",
     "trade:cycle": "node --import tsx src/trade-cycle.ts",
     "trade:stop": "node --import tsx src/trade-control.ts stop",
     "trade:resume": "node --import tsx src/trade-control.ts resume",

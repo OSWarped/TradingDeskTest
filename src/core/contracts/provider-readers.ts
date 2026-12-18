@@ -92,3 +92,46 @@ export interface MarketDataReader {
     signal?: AbortSignal,
   ): Promise<HistoricalBarsPage>;
 }
+
+/** An active, listed US equity as reported by the brokerage (M10). Untrusted text is bounded. */
+export interface EquityAsset {
+  readonly symbol: string;
+  readonly name: string;
+  readonly exchange: 'NYSE' | 'NASDAQ';
+  readonly tradable: boolean;
+}
+
+/** Read-only asset listing (M10 owner selection DATA). */
+export interface AssetReader {
+  readonly provider: string;
+  listActiveEquities(
+    exchange: 'NYSE' | 'NASDAQ',
+    signal?: AbortSignal,
+  ): Promise<readonly EquityAsset[]>;
+}
+
+/** One page of daily bars for up to 100 symbols (M10 universe screen). */
+export interface DailyBarsBatchRequest {
+  /** Sorted, unique, 1–100 symbols. */
+  readonly symbols: readonly string[];
+  readonly start: string;
+  readonly end: string;
+  /** Bars across all symbols on one page, 1–10000. */
+  readonly limit: number;
+  readonly pageToken?: string;
+  readonly adjustment: 'raw' | 'all';
+}
+
+export interface DailyBarsBatchPage {
+  readonly bars: Readonly<Record<string, readonly HistoricalBar[]>>;
+  readonly nextPageToken: string | null;
+}
+
+export interface MarketDataBatchReader {
+  readonly provider: string;
+  readonly feed: string;
+  getDailyBarsBatch(
+    request: DailyBarsBatchRequest,
+    signal?: AbortSignal,
+  ): Promise<DailyBarsBatchPage>;
+}

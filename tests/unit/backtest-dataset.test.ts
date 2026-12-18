@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   contentHashOf,
+  maxSymbols,
   serializeDataset,
   validateDataset,
   type DatasetContent,
@@ -138,6 +139,26 @@ describe('dataset validation (M05 §3.1)', () => {
     );
     expect(() => validateDataset(value)).toThrow(
       expect.objectContaining({ category: 'size' }) as Error,
+    );
+  });
+});
+
+describe('dataset symbol limit (raised for M10)', () => {
+  const symbolsOf = (count: number) =>
+    Array.from({ length: count }, (_, index) => `S${String(index).padStart(3, '0')}`);
+  const many = (count: number) =>
+    content(
+      Object.fromEntries(symbolsOf(count).map((symbol) => [symbol, [flat('10'), flat('11')]])),
+    );
+
+  it('accepts 60 symbols (50 universe members, the benchmark and headroom)', () => {
+    expect(maxSymbols).toBe(60);
+    expect(validateDataset(many(60)).content.symbols).toHaveLength(60);
+  });
+
+  it('refuses 61 symbols', () => {
+    expect(() => validateDataset(many(61))).toThrow(
+      expect.objectContaining({ category: 'symbols' }) as Error,
     );
   });
 });

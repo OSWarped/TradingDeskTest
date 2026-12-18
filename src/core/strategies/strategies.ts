@@ -6,13 +6,14 @@ import {
   type Strategy,
   type StrategyDecision,
 } from '../backtest/strategy.js';
+import { momentumDefaults, momentumStrategy } from './momentum.js';
 
 /**
  * The M05 strategies (owner selection STRAT). They exist to show that the
  * harness works and are not recommendations to trade.
  */
 
-export const strategyIds = ['S-HOLD', 'S-TREND', 'S-REBAL'] as const;
+export const strategyIds = ['S-HOLD', 'S-TREND', 'S-REBAL', 'S-MOM'] as const;
 export type StrategyId = (typeof strategyIds)[number];
 
 /** Owner-selected defaults (M05 authorization §6 STRAT and BENCH). */
@@ -20,6 +21,8 @@ export const strategyDefaults: Readonly<Record<StrategyId, Readonly<Record<strin
   'S-HOLD': { symbol: 'SPY' },
   'S-TREND': { symbol: 'SPY', smaDays: '200' },
   'S-REBAL': { weights: 'AGG=0.4,SPY=0.6' },
+  /** M10 owner selection STRAT = MOM-10. */
+  'S-MOM': momentumDefaults,
 };
 
 const decision = (weights: Readonly<Record<string, string>>, rebalance = false) =>
@@ -140,5 +143,7 @@ export function createStrategy(
       return trendStrategy(parameters.symbol ?? '', parameters.smaDays ?? '');
     case 'S-REBAL':
       return rebalanceStrategy(parameters.weights ?? '');
+    case 'S-MOM':
+      return momentumStrategy(parameters);
   }
 }

@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest';
+import { BarView, StrategyError, validateTargets } from '../../src/core/backtest/strategy.js';
+import { createStrategy, strategyDefaults } from '../../src/core/strategies/strategies.js';
+import { momentumStrategy } from '../../src/core/strategies/momentum.js';
+import { runBacktest } from '../../src/core/backtest/backtest.js';
+import { Decimal } from '../../src/core/money/decimal.js';
+import {
+  centsToPrice,
+  dataset,
+  flat,
+  policy,
+  prng,
+  type BarSpec,
+} from '../support/backtest-fixtures.js';
+
+// Weekdays from Monday 2020-01-06: indexes 0–19 are January, index 20 is
+// Monday 2020-02-03 (first session of February), index 21 is 2020-02-04.
+const FEB = 20;
+const sessions = 25;
+
+/** Flat closes of `base`, with overrides by index. */
+function series(base: string, overrides: Readonly<Record<number, string | null>> = {}) {
+  return Array.from({ length: sessions }, (_, index): BarSpec | null => {
+    if (index in overrides) {
+      const value = overrides[index];
+      return value === null || value === undefined ? null : flat(value);
+    }
+    return flat(base);
+  });
+}
+
+const L2S1 = { topK: '2', lookbackDays: '2', skipDays: '1', exclude: 'SPY' };
+
+describe('S-MOM decision timing', () => {
+  const data = dataset({
+    AAA: series('10', { 19: '13' }),
+    BBB: series('10', { 19: '12' }),
+    CCC: series('10', { 19: '11' }),
+    SPY: series('10', { 19: '50' }),
+  });
+  const strategy = momentumStrategy(L2S1);
+
+  it('decides only on the first session of a new month, never on the first day of history', () => {
+    expect(strategy.decide(new BarView(data, 0))).toBeNull();
+    expect(strategy.decide(new BarView(data, 19))).toBeNull();
+    expect(strategy.decide(new BarView(data, FEB + 1))).toBeNull();
+    expect(strategy.decide(new BarView(data, FEB))).not.toBeNull();
+  });
+
+  it('holds the top K by return over the lookback, ending S sessions before today, with equal weights', () => {
+    // Window for t = 20, L = 2, S = 1: close[17] → close[19].
+    expect(strategy.decide(new BarView(data, FEB))).toEqual({
+      weights: { AAA: '0.5', BBB: '0.5' },
+      rebalance: true,
+    });
+  });
+
+  it('never ranks an excluded symbol, even with the highest return', () => {
+    const decision = strategy.decide(new BarView(data, FEB));
+    expect(Object.keys(decision?.weights ?? {})).not.toContain('SPY');
+  });
+
+  it("ignores today's close when S > 0", () => {
+    const jumped = dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 19: '12' }),
+      CCC: series('10', { 19: '11', [FEB]: '1000' }),
+      SPY: series('10'),
+    });
+    expect(Object.keys(strategy.decide(new BarView(jumped, FEB))?.weights ?? {})).toEqual([
+      'AAA',
+      'BBB',
+    ]);
+  });
+
+  it("uses today's close when S = 0", () => {
+    const jumped = dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 19: '12' }),
+      CCC: series('10', { 19: '11', [FEB]: '1000' }),
+      SPY: series('10'),
+    });
+    const noSkip = momentumStrategy({ ...L2S1, skipDays: '0' });
+    // Window close[18] → close[20]: CCC +9900%, AAA +30%.
+    expect(noSkip.decide(new BarView(jumped, FEB))?.weights).toEqual({
+      AAA: '0.5',
+      CCC: '0.5',
+    });
+  });
+});
+
+describe('S-MOM scoring edge cases', () => {
+  it('skips a symbol with any gap in the L + S + 1 sessions', () => {
+    const gapped = dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 18: null, 19: '12' }),
+      CCC: series('10', { 19: '11' }),
+      SPY: series('10'),
+    });
+    expect(momentumStrategy(L2S1).decide(new BarView(gapped, FEB))?.weights).toEqual({
+      AAA: '0.5',
+      CCC: '0.5',
+    });
+  });
+
+  it('breaks equal scores by symbol', () => {
+    const tied = dataset({
+      BBB: series('10', { 19: '12' }),
+      AAA: series('10', { 19: '12' }),
+      SPY: series('10'),
+    });
+    expect(
+      momentumStrategy({ ...L2S1, topK: '1' }).decide(new BarView(tied, FEB))?.weights,
+    ).toEqual({ AAA: '1' });
+  });
+
+  it('gives 1/K to each scored symbol when fewer than K qualify, leaving the rest in cash', () => {
+    const data = dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 19: '12' }),
+      SPY: series('10'),
+    });
+    const weights = momentumStrategy({ ...L2S1, topK: '3' }).decide(
+      new BarView(data, FEB),
+    )?.weights;
+    expect(weights).toEqual({ AAA: '0.333333333333', BBB: '0.333333333333' });
+    expect(() => validateTargets(weights ?? {}, data.content.symbols)).not.toThrow();
+  });
+
+  it('holds cash while history is shorter than L + S + 1 sessions', () => {
+    const data = dataset({ AAA: series('10', { 19: '13' }), SPY: series('10') });
+    expect(
+      momentumStrategy({ ...L2S1, lookbackDays: '20' }).decide(new BarView(data, FEB)),
+    ).toEqual({ weights: {}, rebalance: true });
+  });
+
+  it('keeps total weight at or below 1 for every K', () => {
+    for (let k = 1; k <= 60; k++) {
+      const weight = momentumStrategy({ ...L2S1, topK: String(k) }).parameters;
+      expect(weight.topK).toBe(String(k));
+      const each = Decimal.parse('1').divide(Decimal.parse(String(k)), 12, 'TOWARD_ZERO');
+      expect(
+        each.multiply(Decimal.parse(String(k))).compare(Decimal.parse('1')),
+      ).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+describe('S-MOM parameters', () => {
+  it('registers with the M10 MOM-10 defaults', () => {
+    expect(strategyDefaults['S-MOM']).toEqual({
+      topK: '10',
+      lookbackDays: '126',
+      skipDays: '21',
+      exclude: 'SPY',
+    });
+    const strategy = createStrategy('S-MOM');
+    expect(strategy.id).toBe('S-MOM');
+    expect(strategy.parameters).toEqual({
+      topK: '10',
+      lookbackDays: '126',
+      skipDays: '21',
+      exclude: 'SPY',
+    });
+  });
+
+  it.each([
+    { topK: '0' },
+    { topK: '61' },
+    { topK: '01' },
+    { topK: '1.5' },
+    { lookbackDays: '0' },
+    { lookbackDays: '1001' },
+    { skipDays: '251' },
+    { skipDays: '-1' },
+    { exclude: 'spy' },
+    { exclude: 'SPY,SPY' },
+    { exclude: 'SPY,' },
+  ])('refuses invalid parameters %j', (override) => {
+    expect(() => createStrategy('S-MOM', override)).toThrow(StrategyError);
+  });
+
+  it('refuses unknown parameter names', () => {
+    expect(() => createStrategy('S-MOM', { symbol: 'SPY' })).toThrow(StrategyError);
+  });
+
+  it('accepts an empty exclusion list and canonicalises its order', () => {
+    expect(createStrategy('S-MOM', { exclude: '' }).parameters.exclude).toBe('');
+    expect(createStrategy('S-MOM', { exclude: 'SPY,AAA' }).parameters.exclude).toBe('AAA,SPY');
+  });
+});
+
+describe('S-MOM through the M05 engine and M04 gate', () => {
+  function walk(seed: number, days: number, start: number, drift: number): BarSpec[] {
+    const random = prng(seed);
+    let cents = start;
+    return Array.from({ length: days }, () => {
+      cents = Math.max(500, cents + Math.floor((random() - 0.5 + drift) * cents * 0.03));
+      const spread = 1 + Math.floor(random() * cents * 0.015);
+      return {
+        o: centsToPrice(cents),
+        h: centsToPrice(cents + spread),
+        l: centsToPrice(cents - spread),
+        c: centsToPrice(cents),
+      };
+    });
+  }
+  const symbols = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'SPY'];
+  const days = 130;
+  const data = dataset(
+    Object.fromEntries(
+      symbols.map((symbol, index) => [
+        symbol,
+        walk(index + 11, days, 10000 + index * 1000, (index - 3) * 0.01),
+      ]),
+    ),
+    { holdoutAt: 120 },
+  );
+
+  it('runs reproducibly, holds at most K names, never shorts and never goes below zero cash', () => {
+    const input = {
+      dataset: data,
+      policy: policy({ allowedSymbols: symbols, maxPositionPct: '30', maxPositions: '5' }),
+      strategy: createStrategy('S-MOM', { topK: '3', lookbackDays: '10', skipDays: '2' }),
+      benchmarkSymbol: 'SPY',
+      initialCash: Decimal.parse('100000.00'),
+      limitBandBps: Decimal.parse('50'),
+      holdout: false,
+      codeVersion: 'test',
+    };
+    const first = runBacktest(input);
+    const second = runBacktest(input);
+    expect(second.runId).toBe(first.runId);
+    expect(first.manifest.strategy.id).toBe('S-MOM');
+    const engine = first.strategy.engine;
+    expect(engine.trades.length).toBeGreaterThan(0);
+    for (const mark of engine.marks) expect(Decimal.parse(mark.cash).isNegative()).toBe(false);
+    for (const target of engine.targets) {
+      const held = Object.keys(target.weights);
+      expect(held.length).toBeLessThanOrEqual(3);
+      expect(held).not.toContain('SPY');
+    }
+    for (const quantity of Object.values(engine.finalHoldings))
+      expect(Decimal.parse(quantity).isNegative()).toBe(false);
+  });
+});

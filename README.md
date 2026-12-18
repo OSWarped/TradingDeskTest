@@ -93,6 +93,18 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy <policy file> --st
 
 `backtest:fetch` reads split- and dividend-adjusted daily IEX bars through the existing Alpaca market-data settings and writes a hashed dataset file. `backtest:run` needs no network or credentials. Datasets, policies and results must be local paths outside `C:\TradingDesk\Data` and `D:\TradingDesk\Data`; keep them out of the repository, which never commits them. Development runs exclude the dataset's holdout period; a holdout run needs `--holdout`.
 
+## Stock universe and momentum backtests (Milestone 10, P1)
+
+Milestone 10 P1 picks 50 US stocks by a fixed rule and backtests a monthly momentum strategy on them. It places no orders and is not yet independently reviewed. The rule ranks active NYSE and NASDAQ common stocks by average IEX dollar volume over the 60 sessions ending 2020-10-23, after removing funds, ADRs, non-common shares, short histories and closes under $5. The strategy `S-MOM` holds the 10 strongest by 6-month return, skipping the latest month, at equal weight. See the [Milestone 10 record](docs/milestones/M10-MULTI-STOCK.md) and [ADR 0022](docs/architecture/decisions/0022-universe-and-momentum.md).
+
+```sh
+npm.cmd run universe:build -- --out <universe directory>
+npm.cmd run backtest:fetch -- --out <dataset directory> --universe <universe file> --start 2020-07-01 --end 2026-11-30 --holdout-start 2024-12-01
+npm.cmd run backtest:run -- --dataset <dataset file> --policy <policy file> --strategy S-MOM --from 2020-10-23 --out <results directory>
+```
+
+`universe:build` needs both Alpaca providers configured and loads `.env` if it exists. The list comes from today's asset list, so companies delisted since 2020 are missing; review the member names before relying on it.
+
 ## Paper trading (Milestone 06)
 
 M06 provides one S-TREND SPY/SMA100 cycle per trading day. The owner accepted it on 2026-12-15 at `9349ec1`, and it is merged to `main`. The owner runs it by hand or, under M06 Amendment 01 (SCHED `E2`), from a Windows Task Scheduler task the owner creates from the [scheduled cycle runbook](docs/operations/SCHEDULED-TRADE-CYCLE.md). It reconciles durable execution state first, evaluates each proposal through M04, separately verifies and persists an `ExecutionRequest`, and submits an idempotent whole-share LIMIT/DAY order only to Alpaca's paper host. It is paper-only and is not evidence of profitability. SMA100 was chosen after seeing the M05 development results and the backtest holdout has been used once, so paper trading is the out-of-sample test. See the [M06 record](docs/milestones/M06-PAPER-TRADING.md), [ADR 0018](docs/architecture/decisions/0018-paper-execution-authorization.md), and [ADR 0019](docs/architecture/decisions/0019-execution-store-reconciliation.md).

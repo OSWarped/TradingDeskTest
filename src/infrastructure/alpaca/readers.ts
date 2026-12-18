@@ -1,10 +1,21 @@
 import { z } from 'zod';
 import type {
+  AssetReader,
   BrokerageReader,
+  DailyBarsBatchRequest,
+  EquityAsset,
+  HistoricalBar,
   HistoricalBarsRequest,
+  MarketDataBatchReader,
   MarketDataReader,
 } from '../../core/contracts/provider-readers.js';
-import { AlpacaError, type AlpacaTransport, JsonNumber, symbolPattern } from './transport.js';
+import {
+  AlpacaError,
+  type AlpacaTransport,
+  type AssetExchange,
+  JsonNumber,
+  symbolPattern,
+} from './transport.js';
 import { compareBarTimes, validBarPrices } from './bar-comparison.js';
 
 const symbol = z.string().regex(symbolPattern);
@@ -252,6 +263,159 @@ export function createMarketDataReader(transport: AlpacaTransport): MarketDataRe
         })),
         nextPageToken: result.next_page_token,
       };
+    },
+  };
+}
+
+/** Most assets accepted from one exchange listing (M10 bound). */
+export const maxAssetsPerExchange = 20_000;
+/** Most symbols and bars per batch page (M10 bound). */
+export const maxBatchSymbols = 100;
+export const maxBatchBars = 10_000;
+
+const assetName = z
+  .string()
+  .max(256)
+  .refine((value) => {
+    for (let index = 0; index < value.length; index++) {
+      const code = value.charCodeAt(index);
+      if (code < 0x20 || code === 0x7f) return false;
+    }
+    return true;
+  });
+const assetsSchema = (exchange: AssetExchange) =>
+  z
+    .array(
+      z.object({
+        symbol: z.string().min(1).max(32),
+        name: assetName,
+        exchange: z.literal(exchange),
+        class: z.literal('us_equity'),
+        status: z.literal('active'),
+        tradable: z.boolean(),
+      }),
+    )
+    .max(maxAssetsPerExchange);
+
+/**
+ * Read-only asset listing (M10 owner selection DATA): active US equities on
+ * NYSE or NASDAQ. Symbols outside the project symbol pattern cannot be traded
+ * or fetched by the app and are dropped; any other unexpected shape is refused.
+ */
+export function createAssetReader(transport: AlpacaTransport): AssetReader {
+  return {
+    provider,
+    async listActiveEquities(exchange, signal) {
+      const assets = await transport.read(
+        { operation: 'assets', exchange },
+        assetsSchema(exchange),
+        signal,
+      );
+      const seen = new Set<string>();
+      const result: EquityAsset[] = [];
+      for (const asset of assets) {
+        if (!symbolPattern.test(asset.symbol)) continue;
+        if (seen.has(asset.symbol)) throw new AlpacaError('invalid_response');
+        seen.add(asset.symbol);
+        result.push(
+          Object.freeze({
+            symbol: asset.symbol,
+            name: asset.name,
+            exchange,
+            tradable: asset.tradable,
+          }),
+        );
+      }
+      return Object.freeze(result.sort((a, b) => (a.symbol < b.symbol ? -1 : 1)));
+    },
+  };
+}
+
+const batchRequest = z
+  .object({
+    symbols: z
+      .array(symbol)
+      .min(1)
+      .max(maxBatchSymbols)
+      .refine((list) =>
+        list.every((value, index) => index === 0 || (list[index - 1] ?? '') < value),
+      ),
+    start: barTimestamp,
+    end: barTimestamp,
+    limit: z.number().int().min(1).max(maxBatchBars),
+    pageToken: pageToken.optional(),
+    adjustment: z.enum(['raw', 'all']),
+  })
+  .refine(({ start, end }) => compareBarTimes(start, end) <= 0);
+
+/**
+ * Daily IEX bars for up to 100 symbols per page, through the approved bars
+ * endpoint (M10 universe screen). Each symbol's bars must be ascending and
+ * inside the requested range, only requested symbols may appear, and a page
+ * may not exceed its limit or repeat its continuation token.
+ */
+export function createMarketDataBatchReader(transport: AlpacaTransport): MarketDataBatchReader {
+  return {
+    provider,
+    feed,
+    async getDailyBarsBatch(request: DailyBarsBatchRequest, signal) {
+      const parsed = batchRequest.safeParse(request);
+      if (!parsed.success) throw new AlpacaError('request_rejected');
+      const { symbols, start, end, limit, pageToken: token, adjustment } = parsed.data;
+      const query = new URLSearchParams({
+        symbols: symbols.join(','),
+        timeframe: '1Day',
+        start,
+        end,
+        limit: String(limit),
+        adjustment,
+      });
+      if (token) query.set('page_token', token);
+      const requested = new Set(symbols);
+      const result = await transport.read(
+        { operation: 'bars', query },
+        z
+          .object({
+            bars: z.record(z.string(), z.array(bar).max(limit)).nullable(),
+            next_page_token: pageToken.nullable(),
+          })
+          .refine((page) => {
+            if (token && token === page.next_page_token) return false;
+            let total = 0;
+            for (const [ticker, list] of Object.entries(page.bars ?? {})) {
+              if (!requested.has(ticker)) return false;
+              total += list.length;
+              let previous: string | undefined;
+              for (const { t } of list) {
+                if (
+                  compareBarTimes(t, start) < 0 ||
+                  compareBarTimes(t, end) > 0 ||
+                  (previous !== undefined && compareBarTimes(t, previous) <= 0)
+                )
+                  return false;
+                previous = t;
+              }
+            }
+            return total <= limit;
+          }),
+        signal,
+      );
+      const receivedAt = new Date().toISOString();
+      const bars: Record<string, readonly HistoricalBar[]> = {};
+      for (const ticker of Object.keys(result.bars ?? {}).sort())
+        bars[ticker] = (result.bars?.[ticker] ?? []).map((value) => ({
+          provider,
+          feed,
+          symbol: ticker,
+          observedAt: value.t,
+          receivedAt,
+          open: value.o,
+          high: value.h,
+          low: value.l,
+          close: value.c,
+          volume: value.v,
+        }));
+      return { bars, nextPageToken: result.next_page_token };
     },
   };
 }

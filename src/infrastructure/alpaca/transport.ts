@@ -34,10 +34,20 @@ export function paperOrderUrl(endpoint: PaperOrderEndpoint): URL {
   }
 }
 
+/** Exchanges whose active US equities M10 may list (owner selection DATA). */
+export type AssetExchange = 'NYSE' | 'NASDAQ';
+const assetExchanges: readonly string[] = ['NYSE', 'NASDAQ'];
+
 type Endpoint =
   | { operation: 'account' | 'positions' | 'clock' }
   | { operation: 'quote' | 'trade'; symbol: string }
-  | { operation: 'bars'; query: URLSearchParams };
+  | { operation: 'bars'; query: URLSearchParams }
+  | { operation: 'assets'; exchange: AssetExchange };
+
+/** Default response body cap. */
+export const maxBodyBytes = 2_000_000;
+/** Asset-list response cap (M10): one exchange's active US equities, bounded. */
+export const maxAssetsBodyBytes = 16_000_000;
 
 type ErrorCategory =
   | 'authentication'
@@ -84,6 +94,16 @@ function endpointUrl(endpoint: Endpoint): URL {
       url.searchParams.set('feed', 'iex');
       return url;
     }
+    case 'assets': {
+      // M10 (DATA): read-only, active US equities on one reviewed exchange only.
+      if (!assetExchanges.includes(endpoint.exchange))
+        throw new AlpacaError('unsupported_endpoint');
+      const url = new URL('/v2/assets', paper);
+      url.searchParams.set('status', 'active');
+      url.searchParams.set('asset_class', 'us_equity');
+      url.searchParams.set('exchange', endpoint.exchange);
+      return url;
+    }
     case 'bars': {
       const url = new URL('/v2/stocks/bars', data);
       const allowed = ['symbols', 'timeframe', 'start', 'end', 'limit', 'page_token', 'adjustment'];
@@ -126,7 +146,7 @@ function serverDelay(headers: Headers): number {
   return Math.max(...values.filter((value) => !Number.isNaN(value)));
 }
 
-async function parseBody(response: Response): Promise<unknown> {
+async function parseBody(response: Response, maxBytes: number): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new AlpacaError('invalid_response');
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -137,7 +157,7 @@ async function parseBody(response: Response): Promise<unknown> {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > 2_000_000) throw new AlpacaError('invalid_response');
+      if (bytes > maxBytes) throw new AlpacaError('invalid_response');
       text += decoder.decode(chunk.value, { stream: true });
     }
     text += decoder.decode();
@@ -208,7 +228,10 @@ export class AlpacaTransport {
           throw new AlpacaError('unsupported_endpoint');
         }
         if (response.ok) {
-          const decoded = await parseBody(response);
+          const decoded = await parseBody(
+            response,
+            endpoint.operation === 'assets' ? maxAssetsBodyBytes : maxBodyBytes,
+          );
           checkAbort();
           const result = schema.safeParse(decoded);
           if (!result.success) throw new AlpacaError('invalid_response');

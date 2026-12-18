@@ -10,7 +10,8 @@ import {
   type DatasetContent,
   type StoredBar,
 } from '../core/backtest/dataset.js';
-import { writeDatasetFile } from '../infrastructure/backtest/files.js';
+import { readJsonFile, writeDatasetFile } from '../infrastructure/backtest/files.js';
+import { validateUniverse } from '../core/universe/universe.js';
 import { failure, parseFlags } from './backtest-arguments.js';
 
 /**
@@ -20,9 +21,16 @@ import { failure, parseFlags } from './backtest-arguments.js';
  * a new content-addressed dataset file. It never places orders and never
  * logs credentials, paths or prices.
  *
- *   backtest:fetch --out <dir> [--symbols SPY,QQQ,IWM,AGG,GLD]
+ *   backtest:fetch --out <dir> [--symbols SPY,QQQ,IWM,AGG,GLD | --universe <file>]
  *                  [--start 2017-01-01] [--end 2026-11-30] [--holdout-start 2024-12-01]
+ *
+ * `--universe` (M10) reads a hash-checked M10 universe file and fetches its
+ * members plus the benchmark symbol.
  */
+
+/** Benchmark added to a universe fetch (M10). */
+export const universeBenchmark = 'SPY';
+export const maxUniverseBytes = 1024 * 1024;
 
 /** Owner selections UNIV and HOLD of the M05 authorization. */
 export const fetchDefaults = {
@@ -46,6 +54,8 @@ export interface FetchCommandDeps {
   /** Wall-clock instant recorded as `fetchedAt` (not hashed). */
   readonly now: () => string;
   readonly signal?: AbortSignal;
+  /** Size-bounded JSON reader for `--universe` (defaults to the backtest file reader). */
+  readonly readJson?: (path: string, maxBytes: number) => unknown;
 }
 
 export const defaultFetchDeps = (
@@ -60,7 +70,7 @@ export const defaultFetchDeps = (
 });
 
 const usage =
-  'Usage: backtest:fetch --out <dir> [--symbols A,B,...] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--holdout-start YYYY-MM-DD]';
+  'Usage: backtest:fetch --out <dir> [--symbols A,B,... | --universe <file>] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--holdout-start YYYY-MM-DD]';
 
 const providerNumber = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/;
 
@@ -146,18 +156,20 @@ export async function runFetchCommand(
   deps: FetchCommandDeps,
 ): Promise<number> {
   const flags = parseFlags(args, {
-    values: ['--out', '--symbols', '--start', '--end', '--holdout-start'],
+    values: ['--out', '--symbols', '--universe', '--start', '--end', '--holdout-start'],
   });
+  const universe = flags?.values.get('--universe');
   const out = flags?.values.get('--out');
   const start = flags?.values.get('--start') ?? fetchDefaults.start;
   const end = flags?.values.get('--end') ?? fetchDefaults.end;
   const holdoutStart = flags?.values.get('--holdout-start') ?? fetchDefaults.holdoutStart;
-  const symbols = (flags?.values.get('--symbols') ?? fetchDefaults.symbols)
+  let symbols = (flags?.values.get('--symbols') ?? fetchDefaults.symbols)
     .split(',')
     .map((symbol) => symbol.trim())
     .sort();
   if (
     !flags ||
+    (universe !== undefined && flags.values.has('--symbols')) ||
     !out ||
     !isCalendarDate(start) ||
     !isCalendarDate(end) ||
@@ -170,6 +182,13 @@ export async function runFetchCommand(
 
   try {
     const directory = deps.validatePath(out, '--out');
+    if (universe !== undefined) {
+      const read = deps.readJson ?? readJsonFile;
+      const members = validateUniverse(
+        read(deps.validatePath(universe, '--universe'), maxUniverseBytes),
+      );
+      symbols = [...new Set([...members.symbols, universeBenchmark])].sort();
+    }
     const bars: Record<string, StoredBar[]> = {};
     for (const symbol of symbols)
       bars[symbol] = await fetchSymbol(deps.reader, symbol, start, end, deps.signal);

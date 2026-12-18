@@ -45,6 +45,7 @@ export function parseFlags(args: readonly string[], spec: FlagSpec): ParsedFlags
 }
 
 const prefixes: Readonly<Record<string, string>> = {
+  UniverseError: 'universe',
   DatasetError: 'dataset',
   RunError: 'run',
   EngineError: 'engine',

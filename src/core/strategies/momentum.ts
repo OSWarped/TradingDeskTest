@@ -1,0 +1,103 @@
+import { Decimal } from '../money/decimal.js';
+import {
+  StrategyError,
+  type BarView,
+  type Strategy,
+  type StrategyDecision,
+} from '../backtest/strategy.js';
+import { symbolPattern } from '../risk/policy.js';
+
+/**
+ * S-MOM (M10 owner selection STRAT = MOM-10): cross-sectional momentum.
+ *
+ * On the first trading day of each calendar month (never on the first day of
+ * the run's history, which has no previous day to compare), every dataset
+ * symbol not in `exclude` is scored by its return from close[t − L − S] to
+ * close[t − S], where L is `lookbackDays` and S is `skipDays`. A symbol needs a
+ * bar on every one of those L + S + 1 sessions, today included; symbols with a
+ * gap are skipped for that month. The top `topK` by score (ties by symbol) get
+ * an equal target weight of 1/K, truncated to 12 places; everything else is
+ * zero. With fewer than K scored symbols, the scored ones still get 1/K each
+ * and the rest stays in cash. Between rebalances the target is kept.
+ *
+ * Pure: no clock, I/O, randomness or floating point.
+ */
+
+export const momentumDefaults = Object.freeze({
+  topK: '10',
+  lookbackDays: '126',
+  skipDays: '21',
+  exclude: 'SPY',
+});
+
+function integerParameter(value: string | undefined, min: number, max: number): number {
+  if (value === undefined || !/^(0|[1-9]\d{0,3})$/.test(value))
+    throw new StrategyError('parameters');
+  const parsed = Number(value);
+  if (parsed < min || parsed > max) throw new StrategyError('parameters');
+  return parsed;
+}
+
+function excludeParameter(value: string | undefined): readonly string[] {
+  if (value === undefined) throw new StrategyError('parameters');
+  if (value === '') return Object.freeze([]);
+  const symbols = value.split(',');
+  if (
+    symbols.length > 20 ||
+    symbols.some((symbol) => !symbolPattern.test(symbol)) ||
+    new Set(symbols).size !== symbols.length
+  )
+    throw new StrategyError('parameters');
+  return Object.freeze([...symbols].sort());
+}
+
+export function momentumStrategy(parameters: {
+  readonly topK?: string;
+  readonly lookbackDays?: string;
+  readonly skipDays?: string;
+  readonly exclude?: string;
+}): Strategy {
+  const topK = integerParameter(parameters.topK, 1, 60);
+  const lookback = integerParameter(parameters.lookbackDays, 1, 1000);
+  const skip = integerParameter(parameters.skipDays, 0, 250);
+  const exclude = excludeParameter(parameters.exclude);
+  const weight = Decimal.parse('1')
+    .divide(Decimal.parse(String(topK)), 12, 'TOWARD_ZERO')
+    .toString()
+    .replace(/\.?0+$/, '');
+  const span = lookback + skip;
+
+  return Object.freeze({
+    id: 'S-MOM',
+    version: '1',
+    parameters: Object.freeze({
+      topK: String(topK),
+      lookbackDays: String(lookback),
+      skipDays: String(skip),
+      exclude: exclude.join(','),
+    }),
+    decide(view: BarView): StrategyDecision | null {
+      const today = view.today;
+      if (today === 0 || view.date(today).slice(0, 7) === view.date(today - 1).slice(0, 7))
+        return null;
+      const scored: { readonly symbol: string; readonly score: Decimal }[] = [];
+      if (today >= span) {
+        for (const symbol of view.symbols) {
+          if (exclude.includes(symbol)) continue;
+          let complete = true;
+          for (let index = today - span; index <= today && complete; index++)
+            if (!view.bar(symbol, index)) complete = false;
+          if (!complete) continue;
+          const start = view.bar(symbol, today - span)?.close;
+          const end = view.bar(symbol, today - skip)?.close;
+          if (!start || !end) continue;
+          scored.push({ symbol, score: end.subtract(start).divide(start, 12, 'HALF_EVEN') });
+        }
+      }
+      scored.sort((a, b) => b.score.compare(a.score) || (a.symbol < b.symbol ? -1 : 1));
+      const weights: Record<string, string> = {};
+      for (const { symbol } of scored.slice(0, topK)) weights[symbol] = weight;
+      return Object.freeze({ weights: Object.freeze(weights), rebalance: true });
+    },
+  });
+}

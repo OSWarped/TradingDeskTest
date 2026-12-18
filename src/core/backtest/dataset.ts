@@ -10,7 +10,8 @@ import { symbolPattern } from '../risk/policy.js';
  */
 
 export const datasetFormat = 'm05-dataset-v1';
-export const maxSymbols = 20;
+/** Raised from 20 to 60 for the M10 universe (50 members plus the benchmark). */
+export const maxSymbols = 60;
 export const maxBarsPerSymbol = 10_000;
 
 export type DatasetErrorCategory =
