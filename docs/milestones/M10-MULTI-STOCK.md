@@ -48,7 +48,7 @@ The four development runs in items 4 and 5 were made with code committed afterwa
 ## Not done yet
 
 - **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only). Under Amendment 03 (T-KEEP-OFF), using the trend filter in the holdout or in P2 needs a further amendment.
-- **The P1 report** to the owner.
+- **Owner decision on the [P1 report](M10-P1-REPORT.md)** (2026-12-18): holdout, P1 acceptance, P2.
 - **Owner decision** on the re-review fixes (M10RR-01..04), then on accepting P1.
 - **All P2 work:**
   - the multi-symbol cycle;
