@@ -341,7 +341,10 @@ describe('universe document', () => {
     [
       'a changed count',
       (d: Record<string, unknown>) => {
-        (d.counts as Record<string, unknown>).assets = 1;
+        // Still adds up, so only the hash can catch it.
+        const counts = d.counts as { assets: number; notTradable: number };
+        counts.assets += 1;
+        counts.notTradable += 1;
       },
       'hash',
     ],
@@ -461,6 +464,63 @@ describe('universe document', () => {
       },
       'members',
     ],
+    [
+      'equal volumes out of symbol order',
+      (d: Record<string, unknown>) => {
+        member(d, 1).averageDollarVolume = member(d, 0).averageDollarVolume;
+      },
+      'members',
+    ],
+    ['too many bars', (d: Record<string, unknown>) => (member(d, 0).barsInWindow = 61), 'members'],
+    [
+      'another window length',
+      (d: Record<string, unknown>) => ((d.window as Record<string, unknown>).sessions = 59),
+      'format',
+    ],
+    [
+      'an extra window field',
+      (d: Record<string, unknown>) => ((d.window as Record<string, unknown>).note = 'x'),
+      'format',
+    ],
+    [
+      'a window that starts after it ends',
+      (d: Record<string, unknown>) => ((d.window as Record<string, unknown>).start = '2020-10-24'),
+      'format',
+    ],
+    [
+      'a malformed provider',
+      (d: Record<string, unknown>) => (d.provider = 'Bad Provider'),
+      'format',
+    ],
+    ['a malformed feed', (d: Record<string, unknown>) => (d.feed = ''), 'format'],
+    [
+      'an extra count',
+      (d: Record<string, unknown>) => ((d.counts as Record<string, unknown>).other = 0),
+      'format',
+    ],
+    [
+      'counts that do not add up',
+      (d: Record<string, unknown>) => ((d.counts as Record<string, unknown>).assets = 1),
+      'format',
+    ],
+    [
+      'a negative count',
+      (d: Record<string, unknown>) => {
+        const counts = d.counts as Record<string, unknown>;
+        counts.notTradable = -1;
+        counts.eligible = (counts.eligible as number) + 1;
+      },
+      'format',
+    ],
+    [
+      'fewer eligible than the list size',
+      (d: Record<string, unknown>) => {
+        const counts = d.counts as Record<string, unknown>;
+        counts.belowMinClose = (counts.belowMinClose as number) + (counts.eligible as number) - 49;
+        counts.eligible = 49;
+      },
+      'format',
+    ],
   ])('refuses a rehashed document with %s', (_name, change, category) => {
     expect(rehashed(change)).toThrow(expect.objectContaining({ category }) as Error);
   });
@@ -469,15 +529,25 @@ describe('universe document', () => {
     expect(rehashed((d) => (member(d, 0).symbol = 'GME'))).not.toThrow();
   });
 
-  it('refuses a fetch time that is not a string', () => {
+  it('refuses a fetch time that is not a UTC ISO-8601 instant', () => {
     const document = JSON.parse(serializeUniverse(content, '2026-12-18T00:00:00Z')) as Record<
       string,
       unknown
     >;
     expect(() => validateUniverse(document)).not.toThrow();
-    expect(() => validateUniverse({ ...document, fetchedAt: 1 })).toThrow(
-      expect.objectContaining({ category: 'format' }) as Error,
-    );
+    for (const fetchedAt of [
+      1,
+      '',
+      'yesterday',
+      '2026-12-18 00:00:00',
+      '2026-12-18T00:00:00+01:00',
+    ])
+      expect(() => validateUniverse({ ...document, fetchedAt })).toThrow(
+        expect.objectContaining({ category: 'format' }) as Error,
+      );
+    expect(() =>
+      validateUniverse({ ...document, fetchedAt: '2026-12-18T16:00:00.123Z' }),
+    ).not.toThrow();
   });
 
   it('refuses non-objects', () => {

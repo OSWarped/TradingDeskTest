@@ -1,6 +1,6 @@
 # Milestone 10 — Multi-Stock Rule-Based Paper Trading
 
-**Status: P1 IN PROGRESS on `feature/m10-multi-stock`. Not independently reviewed. P2 not started.**
+**Status: P1 IN PROGRESS on `feature/m10-multi-stock`. Independently reviewed at `e74b5f3` and re-reviewed at `3c7f497` (no blocking findings; not owner-accepted). Holdout not run. P2 not started.**
 
 - **Authorization:** signed by the owner (OSWarped) on 2026-12-18 (`STAGE2-AUTHORIZATION.md`), with Amendment 01 (`M10-AMENDMENT-01.md`), both in `%TEMP%\td-stage2-authorization`.
 - **Amendment 01:** BASE `BR2-P1` and IMPL `S1`.
@@ -41,15 +41,15 @@ Data files live outside the repository and are never committed.
 4. **Development run** `6314c4ac6b49548c` with the Stage 2 policy (10% position cap, 5% reserve, 12 positions, 2% daily loss, 15% drawdown, 25 orders per minute): S-MOM −20.18% against +85.18% for buy-and-hold SPY. The kill switch latched on 2022-02-04 and blocked every later order. A diagnostic run with the drawdown limit at 99% (`b53df426ef23a19b`, not a Stage 2 result) ended +15.33% with a 34.24% maximum drawdown.
 5. **Trend-filter variant** (S-MOM version 3, `trendDays=100` on SPY, off by default), owner-requested: run `20679a3256ea7a07` ended −15.59% (maximum drawdown 19.61%); the kill switch latched on 2022-01-20, the day after SPY closed below its 100-day average on 2022-01-19 (it had also dipped below for single sessions on 2021-09-30, 2021-10-04 and 2021-10-12). Needing 100 SPY closes, the filter held cash until 2020-12-15; the 147-session momentum lookback kept the strategy in cash until March 2021 in any case. The diagnostic at a 99% drawdown limit (`1e6b604cdc37475f`) ended −4.89% with a 33.30% maximum drawdown, worse than without the filter. The filter did not help on this period.
 
-Runs 2–5 were made with code committed afterwards (`b5b5e85`, `e74b5f3`). The independent reviewer re-ran all four offline at the clean head `e74b5f3` and got identical results. S-MOM version 4 (review fix M10R-02) changes only how a missing SPY bar is handled; SPY has no gaps in this dataset, so these results are unchanged.
+The four development runs in items 4 and 5 were made with code committed afterwards (`b5b5e85`, `e74b5f3`). The independent reviewer re-ran all four offline at the clean head `e74b5f3` and got identical results. S-MOM versions 4 and 5 (review fixes M10R-02, M10RR-03) change only how missing SPY bars are handled; SPY has no gaps in this dataset, and the re-reviewer and the working session both reproduced runs `6314c4ac6b49548c` (79824.76) and `20679a3256ea7a07` (84414.31) at the later versions.
 
 **Deviations accepted in Amendment 03 (signed 2026-12-18, selection D-ACCEPT):** the universe screen fetches raw bars in batches of up to 100 symbols per request on the approved bars endpoint, not one symbol per request as authorization §4.7 describes (M10R-05); the universe format is named `m10-universe-v1` in code, not `stage2-universe-v1` (M10R-06).
 
 ## Not done yet
 
-- **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only).
+- **Holdout run.** Not run. The owner decides whether to run it as is or to change the strategy first (any change is tested on the development period only). Under Amendment 03 (T-KEEP-OFF), using the trend filter in the holdout or in P2 needs a further amendment.
 - **The P1 report** to the owner.
-- **Re-review** of the review fixes (`c56ba5d`) against Amendment 03 (signed 2026-12-18: G-3, T-KEEP-OFF, R-ACCEPT, D-ACCEPT).
+- **Owner decision** on the re-review fixes (M10RR-01..04), then on accepting P1.
 - **All P2 work:**
   - the multi-symbol cycle;
   - the M04 SELL-only rule;
@@ -73,7 +73,8 @@ The docs (README, ROADMAP, ARCHITECTURE) also get additive paragraphs away from 
 
 - **Baseline gate at `a221696`:** 853 passed / 100 skipped (evidence `gate-baseline-a221696.log`).
 - **U1 version 2:** `npm run check` exits 0 with 957 passed / 100 skipped (evidence `gate-p1-u1v2.log`). **S-MOM version 2** (`b5b5e85`): 965 passed / 100 skipped (`gate-p1-mom-v2.log`). **S-MOM version 3** (`e74b5f3`): 976 passed / 100 skipped (`gate-p1-mom-v3.log`, `gate-p1-commit3.log`); probe P17 (mid-month exit ignored) was caught (`defect-probes-mom-v3.log`). Two more defect probes (symbol exclusion ignored, share classes not merged) were caught (`defect-probes-u1v2.log`).
-- **Independent review of `e74b5f3`:** no blocking findings; one major (M10R-01, missing amendment) and six minor or nit findings (report `review-p1-e74b5f3.md`). Fixed in the working tree: M10R-02 (trend gaps), M10R-03 (stricter universe validation; hash printed on fetch), M10R-04 (this record), M10R-07 (tests). M10R-01, -05 and -06 are settled by Amendment 03, signed 2026-12-18.
+- **Independent review of `e74b5f3`:** no blocking findings; one major (M10R-01, missing amendment) and six minor or nit findings (report `review-p1-e74b5f3.md`). Fixed in `c56ba5d`: M10R-02 (trend gaps), M10R-03 (stricter universe validation; hash printed on fetch), M10R-04 (this record), M10R-07 (tests). M10R-01, -05 and -06 are settled by Amendment 03, signed 2026-12-18. Gate at `c56ba5d`: 997 passed / 100 skipped (`gate-p1-review-fixes.log`); probes P18–P22 caught (`defect-probes-review-fixes.log`).
+- **Re-review of `3c7f497`:** no blocking findings; M10R-01..07 resolved or settled; four new minor or nit findings (report `rereview-p1-3c7f497.md`). Fixes for M10RR-01 (this record and the README), M10RR-02 (window, counts and fetch-time checks), M10RR-03 (S-MOM version 5: trend state carried at most 5 sessions; comment corrected) and M10RR-04 (tests): gate 1009 passed / 100 skipped (`gate-p1-rereview-fixes.log`); probes P23–P28 caught (`defect-probes-rereview-fixes.log`).
 - **P1 code gate at `a293d90`:** `npm run check` exits 0 with 947 passed / 100 skipped. The 94 new tests are in 4 new files, plus 2 tests added to the dataset tests. No existing test was changed except for those additions (evidence `gate-p1-wip-3.log`).
 - **Defect probes:** 14 deliberate defects, each caught by its tests, with the sources restored afterwards (evidence `defect-probes-p1.log`):
   - momentum ignoring the skip window, gaps or exclusions;

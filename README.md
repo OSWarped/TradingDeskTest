@@ -95,7 +95,7 @@ npm.cmd run backtest:run -- --dataset <dataset file> --policy <policy file> --st
 
 ## Stock universe and momentum backtests (Milestone 10, P1)
 
-Milestone 10 P1 picks 50 US stocks by a fixed rule and backtests a monthly momentum strategy on them. It places no orders and is not yet independently reviewed. The rule ranks active NYSE and NASDAQ common stocks by average IEX dollar volume over the 60 sessions ending 2020-10-23, after removing funds, ADRs, non-common shares, short histories and closes under $5, and keeps one share class per company. The strategy `S-MOM` holds the 10 strongest by 6-month return, skipping the latest month, at equal weight. See the [Milestone 10 record](docs/milestones/M10-MULTI-STOCK.md) and [ADR 0022](docs/architecture/decisions/0022-universe-and-momentum.md).
+Milestone 10 P1 picks 50 US stocks by a fixed rule and backtests a monthly momentum strategy on them. It places no orders. It has been independently reviewed and re-reviewed with no blocking findings, but is not yet accepted by the owner. The rule ranks active NYSE and NASDAQ common stocks by average IEX dollar volume over the 60 sessions ending 2020-10-23, after removing funds, ADRs, non-common shares, short histories and closes under $5, and keeps one share class per company. The strategy `S-MOM` holds the 10 strongest by 6-month return, skipping the latest month, at equal weight. See the [Milestone 10 record](docs/milestones/M10-MULTI-STOCK.md) and [ADR 0022](docs/architecture/decisions/0022-universe-and-momentum.md).
 
 ```sh
 npm.cmd run universe:build -- --out <universe directory>

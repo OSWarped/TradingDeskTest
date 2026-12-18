@@ -336,6 +336,46 @@ const memberKeys = [
   'symbol',
 ];
 const sourcePattern = /^[a-z][a-z0-9-]{0,31}$/;
+const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const windowKeys = ['end', 'sessions', 'start'];
+const countKeys = [
+  'assets',
+  'belowMinClose',
+  'duplicateShareClass',
+  'eligible',
+  'excludedByName',
+  'excludedBySymbol',
+  'insufficientHistory',
+  'notTradable',
+];
+const exclusionKeys = ['depositary', 'fund', 'nonCommon'];
+
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/**
+ * Counts must have the exact U1 shape and add up: every asset is counted in
+ * exactly one bucket, and at least `size` stocks were eligible.
+ */
+function validCounts(counts: unknown): boolean {
+  if (!isRecord(counts) || !hasExactKeys(counts, countKeys)) return false;
+  const byName = counts.excludedByName;
+  if (!isRecord(byName) || !hasExactKeys(byName, exclusionKeys)) return false;
+  const buckets = [
+    counts.notTradable,
+    counts.excludedBySymbol,
+    byName.fund,
+    byName.depositary,
+    byName.nonCommon,
+    counts.insufficientHistory,
+    counts.belowMinClose,
+    counts.duplicateShareClass,
+    counts.eligible,
+  ];
+  if (!isCount(counts.assets) || !buckets.every(isCount)) return false;
+  const counted = buckets.reduce((total, value) => total + value, 0);
+  return counted === counts.assets && (counts.eligible as number) >= universeRule.size;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -380,7 +420,9 @@ function validMember(member: unknown, rank: number): member is UniverseMember {
 
 /**
  * Validate an untrusted universe document read back from a file: its exact
- * shape, the rule this code implements, every member against rule U1 (no
+ * shape (top-level, window, counts and member keys; counts that add up; a
+ * UTC fetch time), well-formed provider and feed names, the rule this code
+ * implements, every member against rule U1 (no
  * excluded symbol or name, one issuer per share class, close at or above the
  * floor, ranks in volume order), and the content hash.
  *
@@ -398,14 +440,16 @@ export function validateUniverse(input: unknown): {
   const { contentHash, fetchedAt, ...content } = input;
   if (!hasExactKeys(content, contentKeys) || content.format !== universeFormat)
     throw new UniverseError('format');
-  if (fetchedAt !== undefined && typeof fetchedAt !== 'string') throw new UniverseError('format');
+  if (fetchedAt !== undefined && (typeof fetchedAt !== 'string' || !instantPattern.test(fetchedAt)))
+    throw new UniverseError('format');
   if (typeof contentHash !== 'string' || !hashPattern.test(contentHash))
     throw new UniverseError('hash');
   const { adjustment, feed, limitation, provider, rule, window } = content;
   if (
     !isRecord(rule) ||
     !isRecord(window) ||
-    !isRecord(content.counts) ||
+    !hasExactKeys(window, windowKeys) ||
+    !validCounts(content.counts) ||
     adjustment !== 'raw' ||
     limitation !== universeLimitation ||
     typeof provider !== 'string' ||
@@ -415,7 +459,8 @@ export function validateUniverse(input: unknown): {
     window.end !== universeRule.selectionDate ||
     window.sessions !== universeRule.windowSessions ||
     typeof window.start !== 'string' ||
-    !datePattern.test(window.start)
+    !datePattern.test(window.start) ||
+    window.start >= window.end
   )
     throw new UniverseError('format');
   let ruleText: string;

@@ -25,13 +25,17 @@ import { symbolPattern } from '../risk/policy.js';
  * invested only while `trendSymbol` closed strictly above the simple average
  * of its last `trendDays` closes (that close included). Gaps in the trend
  * symbol are skipped when averaging, and on a session without a trend bar the
- * last known state carries forward. It is checked every session: when the
+ * last known state carries forward for at most `maxTrendCarry` sessions;
+ * after that the filter is off (stale trend data never keeps the portfolio
+ * invested). It is checked every session: when the
  * filter turns off the target becomes all cash at once, and when it turns back
  * on the momentum picks are made that session, not at the next month start.
- * With fewer than `trendDays` closes the filter is off (cash). Unlike S-TREND,
- * which compares today's close only, the state carried through a gap is the
- * last session's state.
+ * With fewer than `trendDays` closes the filter is off (cash). Like S-TREND,
+ * which keeps its target on a day without a bar, a short gap changes nothing.
  */
+
+/** Most sessions a trend state is carried through missing trend bars. */
+export const maxTrendCarry = 5;
 
 export const momentumDefaults = Object.freeze({
   topK: '10',
@@ -96,7 +100,7 @@ export function momentumStrategy(parameters: {
   function trendOn(view: BarView, index: number): boolean {
     let last = index;
     while (last >= 0 && !view.bar(trendSymbol, last)) last--;
-    if (last < 0) return false;
+    if (last < 0 || index - last > maxTrendCarry) return false;
     const closes: Decimal[] = [];
     for (let at = last; at >= 0 && closes.length < trendDays; at--) {
       const bar = view.bar(trendSymbol, at);
@@ -111,7 +115,7 @@ export function momentumStrategy(parameters: {
 
   return Object.freeze({
     id: 'S-MOM',
-    version: '4',
+    version: '5',
     parameters: Object.freeze({
       topK: String(topK),
       lookbackDays: String(lookback),

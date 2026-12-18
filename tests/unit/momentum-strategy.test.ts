@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BarView, StrategyError, validateTargets } from '../../src/core/backtest/strategy.js';
 import { createStrategy, strategyDefaults } from '../../src/core/strategies/strategies.js';
-import { momentumStrategy } from '../../src/core/strategies/momentum.js';
+import { maxTrendCarry, momentumStrategy } from '../../src/core/strategies/momentum.js';
 import { runBacktest } from '../../src/core/backtest/backtest.js';
 import { Decimal } from '../../src/core/money/decimal.js';
 import {
@@ -275,6 +275,24 @@ describe('S-MOM trend filter', () => {
     ).toEqual({ AAA: '0.5', BBB: '0.5' });
   });
 
+  it('turns the filter off once the trend data is more than maxTrendCarry sessions stale', () => {
+    expect(maxTrendCarry).toBe(5);
+    // Last SPY bar at 15 (on). Session 20 carries it (5 back); session 21 is 6 back: off.
+    const stale = midData({
+      15: '11',
+      16: null,
+      17: null,
+      18: null,
+      19: null,
+      20: null,
+      21: null,
+      22: null,
+    });
+    expect(withTrend.decide(new BarView(stale, FEB))?.weights).toEqual({ AAA: '0.5', BBB: '0.5' });
+    expect(withTrend.decide(new BarView(stale, 21))).toEqual({ weights: {}, rebalance: true });
+    expect(withTrend.decide(new BarView(stale, 22))).toBeNull();
+  });
+
   it('carries the last known trend state through a session without a trend bar', () => {
     // Month start with no SPY bar: the state from session 19 (on) is used.
     expect(
@@ -300,7 +318,7 @@ describe('S-MOM parameters', () => {
     });
     const strategy = createStrategy('S-MOM');
     expect(strategy.id).toBe('S-MOM');
-    expect(strategy.version).toBe('4');
+    expect(strategy.version).toBe('5');
     expect(strategy.parameters).toEqual({
       topK: '10',
       lookbackDays: '126',
