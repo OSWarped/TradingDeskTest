@@ -315,35 +315,137 @@ export function serializeUniverse(content: UniverseContent, fetchedAt?: string):
   return `${canonicalJson(document as unknown as CanonicalValue)}\n`;
 }
 
+const contentKeys = [
+  'adjustment',
+  'counts',
+  'feed',
+  'format',
+  'limitation',
+  'members',
+  'provider',
+  'rule',
+  'window',
+];
+const memberKeys = [
+  'averageDollarVolume',
+  'barsInWindow',
+  'close',
+  'exchange',
+  'name',
+  'rank',
+  'symbol',
+];
+const sourcePattern = /^[a-z][a-z0-9-]{0,31}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value).sort();
+  return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
+}
+
+function isCleanName(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 256) return false;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
+/** Check one member against everything rule U1 guarantees about it. */
+function validMember(member: unknown, rank: number): member is UniverseMember {
+  if (!isRecord(member) || !hasExactKeys(member, memberKeys)) return false;
+  const { averageDollarVolume, barsInWindow, close, exchange, name, symbol } = member;
+  return (
+    member.rank === rank &&
+    typeof symbol === 'string' &&
+    symbolPattern.test(symbol) &&
+    !excludedSymbolSet.has(symbol) &&
+    isCleanName(name) &&
+    exclusionOf(name) === null &&
+    (exchange === 'NYSE' || exchange === 'NASDAQ') &&
+    typeof close === 'string' &&
+    decimalPattern.test(close) &&
+    Decimal.parse(close).compare(Decimal.parse(universeRule.minClose)) >= 0 &&
+    typeof averageDollarVolume === 'string' &&
+    /^(0|[1-9]\d{0,30})\.\d{2}$/.test(averageDollarVolume) &&
+    Number.isSafeInteger(barsInWindow) &&
+    (barsInWindow as number) >= universeRule.minBarsInWindow &&
+    (barsInWindow as number) <= universeRule.windowSessions
+  );
+}
+
 /**
- * Validate an untrusted universe document read back from a file: format, the
- * rule this code implements, member shape and order, and the content hash.
+ * Validate an untrusted universe document read back from a file: its exact
+ * shape, the rule this code implements, every member against rule U1 (no
+ * excluded symbol or name, one issuer per share class, close at or above the
+ * floor, ranks in volume order), and the content hash.
+ *
+ * The hash detects accidental change. It is not a signature: someone who
+ * edits the file and recomputes the hash can still produce a document that
+ * passes. The owner-reviewed hash is recorded in the M10 milestone record, and
+ * `backtest:fetch --universe` prints it so a fetch can be matched to it.
  * Returns the member symbols, sorted.
  */
 export function validateUniverse(input: unknown): {
   readonly contentHash: string;
   readonly symbols: readonly string[];
 } {
-  if (typeof input !== 'object' || input === null || Array.isArray(input))
+  if (!isRecord(input)) throw new UniverseError('format');
+  const { contentHash, fetchedAt, ...content } = input;
+  if (!hasExactKeys(content, contentKeys) || content.format !== universeFormat)
     throw new UniverseError('format');
-  const { contentHash, fetchedAt, ...content } = input as Record<string, unknown>;
-  if (content.format !== universeFormat) throw new UniverseError('format');
   if (fetchedAt !== undefined && typeof fetchedAt !== 'string') throw new UniverseError('format');
   if (typeof contentHash !== 'string' || !hashPattern.test(contentHash))
     throw new UniverseError('hash');
-  if (canonicalJson(content.rule as CanonicalValue) !== canonicalJson(ruleRecord()))
+  const { adjustment, feed, limitation, provider, rule, window } = content;
+  if (
+    !isRecord(rule) ||
+    !isRecord(window) ||
+    !isRecord(content.counts) ||
+    adjustment !== 'raw' ||
+    limitation !== universeLimitation ||
+    typeof provider !== 'string' ||
+    !sourcePattern.test(provider) ||
+    typeof feed !== 'string' ||
+    !sourcePattern.test(feed) ||
+    window.end !== universeRule.selectionDate ||
+    window.sessions !== universeRule.windowSessions ||
+    typeof window.start !== 'string' ||
+    !datePattern.test(window.start)
+  )
     throw new UniverseError('format');
+  let ruleText: string;
+  try {
+    ruleText = canonicalJson(rule as CanonicalValue);
+  } catch {
+    throw new UniverseError('format');
+  }
+  if (ruleText !== canonicalJson(ruleRecord())) throw new UniverseError('format');
   const members = content.members;
   if (!Array.isArray(members) || members.length !== universeRule.size)
     throw new UniverseError('members');
   const symbols = new Set<string>();
+  const issuers = new Set<string>();
+  let previous: UniverseMember | null = null;
   members.forEach((member: unknown, index) => {
-    if (typeof member !== 'object' || member === null) throw new UniverseError('members');
-    const { rank, symbol } = member as Record<string, unknown>;
-    if (rank !== index + 1 || typeof symbol !== 'string' || !symbolPattern.test(symbol))
+    if (!validMember(member, index + 1) || symbols.has(member.symbol))
       throw new UniverseError('members');
-    if (symbols.has(symbol)) throw new UniverseError('members');
-    symbols.add(symbol);
+    const issuer = issuerKey(member.name);
+    if (issuer !== '' && issuers.has(issuer)) throw new UniverseError('members');
+    if (previous) {
+      const order = Decimal.parse(previous.averageDollarVolume).compare(
+        Decimal.parse(member.averageDollarVolume),
+      );
+      if (order < 0 || (order === 0 && previous.symbol > member.symbol))
+        throw new UniverseError('members');
+    }
+    symbols.add(member.symbol);
+    issuers.add(issuer);
+    previous = member;
   });
   let computed: string;
   try {

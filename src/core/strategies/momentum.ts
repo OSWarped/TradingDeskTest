@@ -22,13 +22,15 @@ import { symbolPattern } from '../risk/policy.js';
  * and the rest stays in cash. Between rebalances the target is kept.
  *
  * Optional trend filter (`trendDays` > 0, off by default): the strategy is
- * invested only while `trendSymbol`'s close is strictly above its `trendDays`
- * simple moving average (that day included, as S-TREND). It is checked every
- * session: when the filter turns off the target becomes all cash at once, and
- * when it turns back on the momentum picks are made that day, not at the next
- * month start. Without enough history the filter is off (cash).
- *
- * Pure: no clock, I/O, randomness or floating point.
+ * invested only while `trendSymbol` closed strictly above the simple average
+ * of its last `trendDays` closes (that close included). Gaps in the trend
+ * symbol are skipped when averaging, and on a session without a trend bar the
+ * last known state carries forward. It is checked every session: when the
+ * filter turns off the target becomes all cash at once, and when it turns back
+ * on the momentum picks are made that session, not at the next month start.
+ * With fewer than `trendDays` closes the filter is off (cash). Unlike S-TREND,
+ * which compares today's close only, the state carried through a gap is the
+ * last session's state.
  */
 
 export const momentumDefaults = Object.freeze({
@@ -86,24 +88,30 @@ export function momentumStrategy(parameters: {
     .replace(/\.?0+$/, '');
   const span = lookback + skip;
 
-  /** Whether the trend symbol closed strictly above its SMA on session index. */
+  /**
+   * The trend state on session `index`: taken from the most recent session at
+   * or before `index` with a trend bar, comparing that close with the average of
+   * the last `trendDays` closes ending there, gaps skipped.
+   */
   function trendOn(view: BarView, index: number): boolean {
-    if (index + 1 < trendDays) return false;
-    const close = view.bar(trendSymbol, index)?.close;
-    if (!close) return false;
-    let total = Decimal.zero();
-    for (let at = index + 1 - trendDays; at <= index; at++) {
+    let last = index;
+    while (last >= 0 && !view.bar(trendSymbol, last)) last--;
+    if (last < 0) return false;
+    const closes: Decimal[] = [];
+    for (let at = last; at >= 0 && closes.length < trendDays; at--) {
       const bar = view.bar(trendSymbol, at);
-      if (!bar) return false;
-      total = total.add(bar.close);
+      if (bar) closes.push(bar.close);
     }
+    if (closes.length < trendDays) return false;
+    let total = Decimal.zero();
+    for (const close of closes) total = total.add(close);
     const average = total.divide(Decimal.parse(String(trendDays)), 12, 'HALF_EVEN');
-    return close.compare(average) > 0;
+    return (closes[0] ?? Decimal.zero()).compare(average) > 0;
   }
 
   return Object.freeze({
     id: 'S-MOM',
-    version: '3',
+    version: '4',
     parameters: Object.freeze({
       topK: String(topK),
       lookbackDays: String(lookback),

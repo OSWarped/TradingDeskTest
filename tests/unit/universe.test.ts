@@ -200,6 +200,28 @@ describe('universe rule U1', () => {
     expect(issuerKey(name)).toBe(key);
   });
 
+  it('never merges listings whose issuer part is empty', () => {
+    expect(issuerKey('Class A Shares')).toBe('');
+    const { assets, map } = population(50);
+    assets.push(asset('NONA', 'Class A Shares'), asset('NONB', 'Class B Shares'));
+    map.set('NONA', bars('100', '9999999'));
+    map.set('NONB', bars('100', '9999998'));
+    const content = selectUniverse(input(assets, map));
+    expect(content.members.slice(0, 2).map((m) => m.symbol)).toEqual(['NONA', 'NONB']);
+    expect(content.counts.duplicateShareClass).toBe(0);
+    expect(() =>
+      validateUniverse(JSON.parse(serializeUniverse(content)) as Record<string, unknown>),
+    ).not.toThrow();
+  });
+
+  it('refuses a symbol listed on both exchanges', () => {
+    const { assets, map } = population(50);
+    const nasdaq: EquityAsset = { ...asset('S000'), exchange: 'NASDAQ' };
+    expect(() => selectUniverse(input([...assets, nasdaq], map))).toThrow(
+      expect.objectContaining({ category: 'input' }) as Error,
+    );
+  });
+
   it('does not merge different issuers that share words', () => {
     expect(issuerKey('Bank of America Corporation')).not.toBe(issuerKey('America Movil'));
     expect(issuerKey('Meta Platforms, Inc. Class A Common Stock')).not.toBe(
@@ -369,6 +391,93 @@ describe('universe document', () => {
     ],
   ])('refuses %s', (_name, change, category) => {
     expect(tamper(change)).toThrow(expect.objectContaining({ category }) as Error);
+  });
+
+  /** Tamper, then recompute the hash, as someone editing the file on purpose would. */
+  const rehashed = (change: (document: Record<string, unknown>) => void) => {
+    const document = JSON.parse(serializeUniverse(content)) as Record<string, unknown>;
+    change(document);
+    delete document.contentHash;
+    delete document.fetchedAt;
+    return () => validateUniverse({ ...document, contentHash: universeHash(document as never) });
+  };
+  const member = (d: Record<string, unknown>, index: number) =>
+    (d.members as Record<string, unknown>[])[index] ?? {};
+
+  it.each([
+    ['an extra top-level field', (d: Record<string, unknown>) => (d.note = 'x'), 'format'],
+    ['a missing rule', (d: Record<string, unknown>) => delete d.rule, 'format'],
+    ['another limitation text', (d: Record<string, unknown>) => (d.limitation = 'none'), 'format'],
+    [
+      'another window end',
+      (d: Record<string, unknown>) => {
+        (d.window as Record<string, unknown>).end = '2020-10-22';
+      },
+      'format',
+    ],
+    ['adjusted bars', (d: Record<string, unknown>) => (d.adjustment = 'all'), 'format'],
+    ['an extra member field', (d: Record<string, unknown>) => (member(d, 0).note = 'x'), 'members'],
+    [
+      'an excluded symbol',
+      (d: Record<string, unknown>) => (member(d, 0).symbol = 'TSM'),
+      'members',
+    ],
+    [
+      'a fund name',
+      (d: Record<string, unknown>) => (member(d, 0).name = 'Example ETF Trust'),
+      'members',
+    ],
+    [
+      'a control character in a name',
+      (d: Record<string, unknown>) => (member(d, 0).name = 'A\u0007'),
+      'members',
+    ],
+    [
+      'another exchange',
+      (d: Record<string, unknown>) => (member(d, 0).exchange = 'ARCA'),
+      'members',
+    ],
+    [
+      'a close under the floor',
+      (d: Record<string, unknown>) => (member(d, 0).close = '4.99'),
+      'members',
+    ],
+    ['too few bars', (d: Record<string, unknown>) => (member(d, 0).barsInWindow = 53), 'members'],
+    [
+      'a malformed volume',
+      (d: Record<string, unknown>) => (member(d, 0).averageDollarVolume = '1e9'),
+      'members',
+    ],
+    [
+      'volumes out of order',
+      (d: Record<string, unknown>) => (member(d, 49).averageDollarVolume = '99999999.00'),
+      'members',
+    ],
+    [
+      'two share classes of one issuer',
+      (d: Record<string, unknown>) => {
+        member(d, 0).name = 'Alphabet Inc. Class A Common Stock';
+        member(d, 1).name = 'Alphabet Inc. Class C Capital Stock';
+      },
+      'members',
+    ],
+  ])('refuses a rehashed document with %s', (_name, change, category) => {
+    expect(rehashed(change)).toThrow(expect.objectContaining({ category }) as Error);
+  });
+
+  it('accepts a plausible rehashed edit: the hash is an integrity check, not a signature', () => {
+    expect(rehashed((d) => (member(d, 0).symbol = 'GME'))).not.toThrow();
+  });
+
+  it('refuses a fetch time that is not a string', () => {
+    const document = JSON.parse(serializeUniverse(content, '2026-12-18T00:00:00Z')) as Record<
+      string,
+      unknown
+    >;
+    expect(() => validateUniverse(document)).not.toThrow();
+    expect(() => validateUniverse({ ...document, fetchedAt: 1 })).toThrow(
+      expect.objectContaining({ category: 'format' }) as Error,
+    );
   });
 
   it('refuses non-objects', () => {

@@ -205,7 +205,7 @@ describe('S-MOM trend filter', () => {
   // trendDays = 3: SPY is "on" when its close is strictly above the mean of
   // its last three closes (that day included). Flat SPY is off.
   const withTrend = momentumStrategy({ ...L2S1, trendDays: '3' });
-  const monthData = (spy: Readonly<Record<number, string>>) =>
+  const monthData = (spy: Readonly<Record<number, string | null>>) =>
     dataset({
       AAA: series('10', { 19: '13' }),
       BBB: series('10', { 19: '12' }),
@@ -213,7 +213,7 @@ describe('S-MOM trend filter', () => {
       SPY: series('10', spy),
     });
   // Mid-February data: picks scored close[19] → close[21] at t = 22.
-  const midData = (spy: Readonly<Record<number, string>>) =>
+  const midData = (spy: Readonly<Record<number, string | null>>) =>
     dataset({
       AAA: series('10', { 21: '13' }),
       BBB: series('10', { 21: '12' }),
@@ -263,15 +263,27 @@ describe('S-MOM trend filter', () => {
     expect(withTrend.decide(new BarView(midData({}), 22))).toBeNull();
   });
 
-  it('treats too little trend history, or a missing trend bar, as off', () => {
+  it('treats too little trend history as off', () => {
     const long = momentumStrategy({ ...L2S1, trendDays: '30' });
     expect(long.decide(new BarView(monthData({ [FEB]: '50' }), FEB))?.weights).toEqual({});
-    const gapped = dataset({
-      AAA: series('10', { 19: '13' }),
-      BBB: series('10', { 19: '12' }),
-      SPY: series('10', { 18: null, [FEB]: '11' }),
-    });
-    expect(withTrend.decide(new BarView(gapped, FEB))?.weights).toEqual({});
+  });
+
+  it('skips trend gaps when averaging', () => {
+    // Closes used: 20 → 11, 19 → 10, 17 → 10 (18 missing): 11 > 10.33, so on.
+    expect(
+      withTrend.decide(new BarView(monthData({ 18: null, [FEB]: '11' }), FEB))?.weights,
+    ).toEqual({ AAA: '0.5', BBB: '0.5' });
+  });
+
+  it('carries the last known trend state through a session without a trend bar', () => {
+    // Month start with no SPY bar: the state from session 19 (on) is used.
+    expect(
+      withTrend.decide(new BarView(monthData({ 19: '11', [FEB]: null }), FEB))?.weights,
+    ).toEqual({ AAA: '0.5', BBB: '0.5' });
+    // Mid-month gap after an "on" session: holdings are kept, not sold.
+    expect(withTrend.decide(new BarView(midData({ 21: '11', 22: null }), 22))).toBeNull();
+    // Mid-month gap after an "off" session: still nothing to do.
+    expect(withTrend.decide(new BarView(midData({ 22: null }), 22))).toBeNull();
   });
 });
 
@@ -288,7 +300,7 @@ describe('S-MOM parameters', () => {
     });
     const strategy = createStrategy('S-MOM');
     expect(strategy.id).toBe('S-MOM');
-    expect(strategy.version).toBe('3');
+    expect(strategy.version).toBe('4');
     expect(strategy.parameters).toEqual({
       topK: '10',
       lookbackDays: '126',

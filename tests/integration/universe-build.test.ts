@@ -352,6 +352,7 @@ describe('backtest:fetch --universe (M10 P1)', () => {
     expect(symbols).toEqual([...expected.symbols, universeBenchmark].sort());
     expect(symbols).toHaveLength(51);
     expect(Object.keys(last().bars as object)).toHaveLength(51);
+    expect(last().universeContentHash).toBe(expected.contentHash);
   });
 
   it('refuses a tampered universe file and --universe with --symbols', async () => {

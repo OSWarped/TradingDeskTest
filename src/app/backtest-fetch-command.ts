@@ -182,12 +182,14 @@ export async function runFetchCommand(
 
   try {
     const directory = deps.validatePath(out, '--out');
+    let universeHash: string | undefined;
     if (universe !== undefined) {
       const read = deps.readJson ?? readJsonFile;
       const members = validateUniverse(
         read(deps.validatePath(universe, '--universe'), maxUniverseBytes),
       );
       symbols = [...new Set([...members.symbols, universeBenchmark])].sort();
+      universeHash = members.contentHash;
     }
     const bars: Record<string, StoredBar[]> = {};
     for (const symbol of symbols)
@@ -211,6 +213,7 @@ export async function runFetchCommand(
       JSON.stringify({
         dataset: name,
         contentHash: validated.contentHash,
+        ...(universeHash === undefined ? {} : { universeContentHash: universeHash }),
         bars: Object.fromEntries(symbols.map((symbol) => [symbol, bars[symbol]?.length ?? 0])),
       }),
     );
