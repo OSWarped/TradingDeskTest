@@ -29,7 +29,15 @@ function series(base: string, overrides: Readonly<Record<number, string | null>>
   });
 }
 
-const L2S1 = { topK: '2', lookbackDays: '2', skipDays: '1', exclude: 'SPY', maxMissing: '0' };
+const L2S1 = {
+  topK: '2',
+  lookbackDays: '2',
+  skipDays: '1',
+  exclude: 'SPY',
+  maxMissing: '0',
+  trendSymbol: 'SPY',
+  trendDays: '0',
+};
 
 describe('S-MOM decision timing', () => {
   const data = dataset({
@@ -105,7 +113,15 @@ describe('S-MOM scoring edge cases', () => {
 
   describe('with a gap tolerance', () => {
     // L = 4, S = 1: window t − 5 … t = indexes 15 … 20; score close[15] → close[19].
-    const L4S1 = { topK: '3', lookbackDays: '4', skipDays: '1', exclude: 'SPY', maxMissing: '2' };
+    const L4S1 = {
+      topK: '3',
+      lookbackDays: '4',
+      skipDays: '1',
+      exclude: 'SPY',
+      maxMissing: '2',
+      trendSymbol: 'SPY',
+      trendDays: '0',
+    };
     const decide = (specs: Record<string, (BarSpec | null)[]>) =>
       momentumStrategy(L4S1).decide(new BarView(dataset({ ...specs, SPY: series('10') }), FEB))
         ?.weights;
@@ -185,6 +201,80 @@ describe('S-MOM scoring edge cases', () => {
   });
 });
 
+describe('S-MOM trend filter', () => {
+  // trendDays = 3: SPY is "on" when its close is strictly above the mean of
+  // its last three closes (that day included). Flat SPY is off.
+  const withTrend = momentumStrategy({ ...L2S1, trendDays: '3' });
+  const monthData = (spy: Readonly<Record<number, string>>) =>
+    dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 19: '12' }),
+      CCC: series('10', { 19: '11' }),
+      SPY: series('10', spy),
+    });
+  // Mid-February data: picks scored close[19] → close[21] at t = 22.
+  const midData = (spy: Readonly<Record<number, string>>) =>
+    dataset({
+      AAA: series('10', { 21: '13' }),
+      BBB: series('10', { 21: '12' }),
+      CCC: series('10', { 21: '11' }),
+      SPY: series('10', spy),
+    });
+
+  it('is off by default and leaves the monthly schedule unchanged', () => {
+    const data = monthData({});
+    expect(momentumStrategy(L2S1).decide(new BarView(data, FEB))?.weights).toEqual({
+      AAA: '0.5',
+      BBB: '0.5',
+    });
+    expect(momentumStrategy(L2S1).decide(new BarView(midData({ 22: '11' }), 22))).toBeNull();
+  });
+
+  it('picks at a month start while the trend symbol is above its average', () => {
+    expect(withTrend.decide(new BarView(monthData({ [FEB]: '11' }), FEB))).toEqual({
+      weights: { AAA: '0.5', BBB: '0.5' },
+      rebalance: true,
+    });
+  });
+
+  it('holds cash at a month start while the trend symbol is not above its average', () => {
+    expect(withTrend.decide(new BarView(monthData({}), FEB))).toEqual({
+      weights: {},
+      rebalance: true,
+    });
+  });
+
+  it('goes to cash the session the trend turns off, mid-month', () => {
+    expect(withTrend.decide(new BarView(midData({ 21: '11' }), 22))).toEqual({
+      weights: {},
+      rebalance: true,
+    });
+  });
+
+  it('picks the session the trend turns back on, mid-month', () => {
+    expect(withTrend.decide(new BarView(midData({ 22: '11' }), 22))).toEqual({
+      weights: { AAA: '0.5', BBB: '0.5' },
+      rebalance: true,
+    });
+  });
+
+  it('keeps the target mid-month while the trend state is unchanged', () => {
+    expect(withTrend.decide(new BarView(midData({ 21: '11', 22: '12' }), 22))).toBeNull();
+    expect(withTrend.decide(new BarView(midData({}), 22))).toBeNull();
+  });
+
+  it('treats too little trend history, or a missing trend bar, as off', () => {
+    const long = momentumStrategy({ ...L2S1, trendDays: '30' });
+    expect(long.decide(new BarView(monthData({ [FEB]: '50' }), FEB))?.weights).toEqual({});
+    const gapped = dataset({
+      AAA: series('10', { 19: '13' }),
+      BBB: series('10', { 19: '12' }),
+      SPY: series('10', { 18: null, [FEB]: '11' }),
+    });
+    expect(withTrend.decide(new BarView(gapped, FEB))?.weights).toEqual({});
+  });
+});
+
 describe('S-MOM parameters', () => {
   it('registers with the M10 MOM-10 defaults', () => {
     expect(strategyDefaults['S-MOM']).toEqual({
@@ -193,16 +283,20 @@ describe('S-MOM parameters', () => {
       skipDays: '21',
       exclude: 'SPY',
       maxMissing: '3',
+      trendSymbol: 'SPY',
+      trendDays: '0',
     });
     const strategy = createStrategy('S-MOM');
     expect(strategy.id).toBe('S-MOM');
-    expect(strategy.version).toBe('2');
+    expect(strategy.version).toBe('3');
     expect(strategy.parameters).toEqual({
       topK: '10',
       lookbackDays: '126',
       skipDays: '21',
       exclude: 'SPY',
       maxMissing: '3',
+      trendSymbol: 'SPY',
+      trendDays: '0',
     });
   });
 
@@ -221,6 +315,10 @@ describe('S-MOM parameters', () => {
     { maxMissing: '-1' },
     { maxMissing: '251' },
     { maxMissing: '1.5' },
+    { trendDays: '1' },
+    { trendDays: '1001' },
+    { trendSymbol: 'spy' },
+    { trendSymbol: '' },
   ])('refuses invalid parameters %j', (override) => {
     expect(() => createStrategy('S-MOM', override)).toThrow(StrategyError);
   });

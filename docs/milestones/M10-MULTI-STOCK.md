@@ -39,6 +39,7 @@ Data files live outside the repository and are never committed.
 2. **Universe rebuilt** under version 2: universe-527d3d314af9b7df…. LULU and FISV replaced TSM and GOOG; the other 48 names are unchanged.
 3. **Dataset fetched:** dataset-30bc2e46c6691a4a…, 50 members plus SPY, bars from 2020-07-27 (IEX's start) to 2026-11-30, holdout from 2024-12-01. IEX has no bars for NYSE-listed stocks on 2021-10-25, so S-MOM became version 2 with maxMissing = 3 (the owner approved the change).
 4. **Development run** 6314c4ac6b49548c with the Stage 2 policy (10% position cap, 5% reserve, 12 positions, 2% daily loss, 15% drawdown, 25 orders per minute): S-MOM −20.18% against +85.18% for buy-and-hold SPY. The kill switch latched on 2022-02-04 and blocked every later order. A diagnostic run with the drawdown limit at 99% (53df426ef23a19b, not a Stage 2 result) ended +15.33% with a 34.24% maximum drawdown.
+5. **Trend-filter variant** (S-MOM version 3, `trendDays=100` on SPY, off by default), owner-requested: run `20679a3256ea7a07` ended −15.59% (maximum drawdown 19.61%); the kill switch latched on 2022-01-20, the day after SPY first closed below its 100-day average. The diagnostic at a 99% drawdown limit (`1e6b604cdc37475f`) ended −4.89% with a 33.30% maximum drawdown, worse than without the filter. The filter did not help on this period.
 
 ## Not done yet
 

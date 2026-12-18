@@ -29,7 +29,8 @@ The exploration backtests of 2026-12-17 used a hand-picked list of today's large
    - **When:** on the first session of each month.
    - **Scoring:** each non-excluded symbol with bars on t − L − S, t − S and t, and at most maxMissing missing sessions from t − L − S to t, is scored by close[t − S] ÷ close[t − L − S] − 1.
    - **Picks:** the top K (ties by symbol) get 1/K each, truncated to 12 places. Everything else is cash.
-   - **Defaults:** K = 10, L = 126, S = 21, exclude = SPY, maxMissing = 3 (strategy version 2). The tolerance exists because IEX has no bars for NYSE-listed stocks on 2021-10-25; requiring every session would leave all NYSE members unscored for about six months.
+   - **Defaults:** K = 10, L = 126, S = 21, exclude = SPY, maxMissing = 3 (version 2). The tolerance exists because IEX has no bars for NYSE-listed stocks on 2021-10-25; requiring every session would leave all NYSE members unscored for about six months.
+   - **Optional trend filter (version 3, off by default):** with `trendDays` > 0 the strategy is invested only while `trendSymbol` (SPY) closes strictly above its `trendDays` average, checked every session; it goes to cash the session the filter turns off and picks again the session it turns back on.
    - **Purity:** decimal-only, with no clock or I/O, behind the M05 `Strategy` contract.
 6. **M05 datasets** may hold 60 symbols: 50 members, the benchmark and headroom. `backtest:fetch --universe <file>` validates a universe file's hash and fetches its members plus SPY.
 
