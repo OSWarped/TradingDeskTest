@@ -13,18 +13,20 @@ M07 Part 1A must say whether the paper account is doing better than SPY, without
 
 **Copy, never open.** The trading and risk databases are copied as plain files, and SQLite opens only the temporary copy. A copy is refused if a rollback journal exists, the file changes, or two reads differ. The command also refuses while the trade cycle lock is held, or if anything was written while it read the account.
 
-**Daily value.** The value for a session is `last_equity`, read while the market is open on the next session. The session is the latest completed SPY daily bar. Recording is refused if two or more weekdays have no bar. If later prices show that a value was saved against the wrong session, the trial is marked broken.
+**Daily value.** The value for a session is `last_equity`, read while the market is open on the next session. The session is the latest completed SPY daily bar. Recording is refused if any weekday without a bar is not an NYSE holiday (a fixed rule set plus listed special closures), so late data is retried instead of misdating a value. If later prices show that a value was saved against the wrong session, the trial is marked broken.
 
 **Checks.**
 
 - Cash, with every recorded fill undone, must stay the same to within $1. This also works across missed days.
 - Holdings must equal the recorded fills, with nothing else in the account.
-- `last_equity` must equal cash plus shares at that session's close, within $1 plus 0.5% of the shares' value. If not, nothing is saved.
-- While an order's final state is unknown, the value is saved as unchecked. The next record checks it.
+- `last_equity` must equal cash plus shares at that session's close, within $1 plus 0.1% of the shares' value, and must be no closer to the value at the previous session's close. If not, nothing is saved.
+- While an order's final state is unknown, the value is saved as unchecked. It is not confirmed later, and no verdict is given while the latest counted value is unchecked.
+- The checks use the measurement store's full copy of the trading history, so retention pruning in the trading store does not affect them.
+- The settings must match the strategy and target key of the latest completed trade cycle.
 
 **Benchmark.** Each record stores the whole SPY series since the trial started, from one request, both as traded and adjusted for dividends. A one-day difference above 10% between the two is treated as a split. The report uses the latest series, so a report depends only on stored records.
 
-**Verdict.** None before 60 sessions or for a broken trial. Alpaca may not credit dividends to paper accounts, so SPY is shown with and without them. If the answer depends on that choice, the report says so.
+**Verdict.** None before 60 sessions, for a broken trial, or while the latest counted value is unchecked. Alpaca may not credit dividends to paper accounts, so SPY is shown with and without them. If the answer depends on that choice, the report says so.
 
 ## Consequences
 
@@ -33,3 +35,5 @@ M07 Part 1A must say whether the paper account is doing better than SPY, without
 - A deposit, an account reset or a manual trade ends the usefulness of a trial. A new one must be started.
 - Storage grows with the square of trial length, because each record holds the full SPY series. That is a few megabytes a year.
 - The checks assume one traded symbol, SPY. Stage 2 must extend them.
+- The holiday rules must be kept current: an unscheduled closure not in the list makes recording refuse for one day.
+- Stored records are validated on read; the measurement database and reports must be outside the repository.

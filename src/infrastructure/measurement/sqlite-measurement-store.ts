@@ -1,7 +1,9 @@
-import { lstatSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
 import {
+  ideaStatuses,
   MeasurementError,
   type DailyRecord,
   type IdeaEntry,
@@ -64,6 +66,84 @@ const seedIdeas: readonly IdeaEntry[] = [
 
 const json = (value: unknown) => canonicalJson(value as CanonicalValue);
 
+// Stored records are checked when read back, like any other boundary (M07R-07).
+const decimal = z.string().regex(/^-?(0|[1-9]\d{0,30})(\.\d{1,18})?$/);
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const instant = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/);
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+const text = (max: number) => z.string().min(1).max(max);
+const point = z.strictObject({ date: day, raw: decimal, adjusted: decimal });
+const dailySchema = z.strictObject({
+  session: day,
+  observedAt: instant,
+  equity: decimal,
+  settingsId: hash,
+  cashBasis: decimal.nullable(),
+  positionsValue: decimal.nullable(),
+  problems: z.array(z.enum(['UNEXPLAINED_CASH', 'UNEXPLAINED_POSITION'])).max(2),
+  benchmark: z.array(point).min(1).max(100_000),
+});
+const settingsSchema = z.strictObject({
+  strategyId: text(64),
+  strategyVersion: text(32),
+  parameters: z.record(z.string().max(64), z.string().max(256)),
+  budgetUsd: decimal,
+  limitBandBps: decimal,
+  maxPositionPct: decimal,
+  cashReservePct: decimal,
+  riskConfigHash: hash,
+});
+const trialSchema = z.strictObject({
+  name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  startedAt: instant,
+  actor: text(128),
+  reason: text(1024),
+  settings: settingsSchema,
+  settingsId: hash,
+  baseline: dailySchema,
+});
+const ideaSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  at: instant,
+  status: z.enum(ideaStatuses),
+  idea: text(2000).optional(),
+  prediction: text(2000).optional(),
+  settings: text(2000).optional(),
+  resultHash: hash.optional(),
+  note: text(2000).optional(),
+});
+
+function parsed<T>(schema: z.ZodType<T>, value: string): T {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new MeasurementError('store-record');
+  }
+  const result = schema.safeParse(raw);
+  if (!result.success) throw new MeasurementError('store-record');
+  return result.data;
+}
+
+/** Copies left behind by a run that was killed (`<store>.<uuid>.copy`, M07R-08). */
+function removeStaleCopies(path: string): void {
+  const prefix = `${basename(path)}.`;
+  const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.copy$/;
+  let names: string[];
+  try {
+    names = readdirSync(dirname(path));
+  } catch {
+    return;
+  }
+  for (const name of names)
+    if (name.startsWith(prefix) && pattern.test(name.slice(prefix.length)))
+      try {
+        rmSync(join(dirname(path), name), { force: true });
+      } catch {
+        // Another measurement run may still be using it; it removes its own copy.
+      }
+}
+
 function guarded<T>(work: () => T): T {
   try {
     return work();
@@ -121,6 +201,10 @@ function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 2000 });
   try {
     db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF');
+    const mode = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+    const sync = db.prepare('PRAGMA synchronous').get() as { synchronous: number };
+    if (mode.journal_mode !== 'delete' || sync.synchronous !== 2)
+      throw new MeasurementError('store-settings');
     const { page_size: page } = db.prepare('PRAGMA page_size').get() as { page_size: number };
     db.exec(`PRAGMA max_page_count=${String(Math.floor(maxBytes / page))}`);
     db.exec('BEGIN IMMEDIATE');
@@ -148,6 +232,7 @@ function openDatabase(path: string): DatabaseSync {
 
 export function openMeasurementStore(options: { readonly path: string }): MeasurementStore {
   const db = guarded(() => openDatabase(options.path));
+  removeStaleCopies(options.path);
   const transaction = (work: () => void): void => {
     guarded(() => {
       db.exec('BEGIN IMMEDIATE');
@@ -161,7 +246,7 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
     });
   };
   const trialFrom = (row: unknown): Trial | null =>
-    row ? (JSON.parse((row as { trial_json: string }).trial_json) as Trial) : null;
+    row ? parsed(trialSchema, (row as { trial_json: string }).trial_json) : null;
 
   return {
     latestTrial: () =>
@@ -176,7 +261,7 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
           db.prepare('SELECT record_json FROM daily WHERE trial=? ORDER BY session').all(trial) as {
             record_json: string;
           }[]
-        ).map((row) => JSON.parse(row.record_json) as DailyRecord),
+        ).map((row): DailyRecord => parsed(dailySchema, row.record_json)),
       ),
     activity: () => guarded(() => readActivity(db, 'cycles')),
     startTrial: (trial, snapshot) => {
@@ -200,9 +285,9 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
     },
     ideas: () =>
       guarded(() =>
-        (
-          db.prepare('SELECT entry_json FROM ideas ORDER BY seq').all() as { entry_json: string }[]
-        ).map((row) => JSON.parse(row.entry_json) as IdeaEntry),
+        (db.prepare('SELECT entry_json FROM ideas ORDER BY seq').all() as { entry_json: string }[])
+          // JSON never holds undefined, so optional keys are absent, as IdeaEntry needs.
+          .map((row) => parsed(ideaSchema, row.entry_json) as IdeaEntry),
       ),
     addIdea: (idea) => {
       transaction(() => {

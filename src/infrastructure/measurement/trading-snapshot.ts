@@ -27,11 +27,12 @@ export function copyQuietDatabase(
   source: string,
   target: string,
   read: (path: string) => Buffer = (path) => readFileSync(path),
+  maxBytes: bigint = maxSnapshotBytes,
 ): void {
   let bytes: Buffer;
   try {
     const before = statSync(source, { bigint: true });
-    if (before.size > maxSnapshotBytes) throw new MeasurementError('source-size');
+    if (before.size > maxBytes) throw new MeasurementError('source-size');
     const busyBefore = existsSync(`${source}-journal`);
     bytes = read(source);
     const same = bytes.equals(read(source));

@@ -8,8 +8,11 @@ import { MeasurementError, type RecordProblem, type TradingActivity } from './co
 const zero = Decimal.zero();
 /** Unexplained cash up to this amount is rounding (M07 plan). */
 const cashTolerance = Decimal.parse('1');
-/** IEX closes can differ slightly from the official closes the provider values at. */
-const closeTolerance = Decimal.parse('0.005');
+/**
+ * IEX closes can differ slightly from the official closes the provider values
+ * at. About 0.1% covers that difference (M07R-01).
+ */
+const closeTolerance = Decimal.parse('0.001');
 const finalStatuses = new Set(['filled', 'canceled', 'expired', 'rejected', 'replaced']);
 
 export interface MeasuredOrder {
@@ -100,12 +103,17 @@ export interface AccountAssessment {
 
 /**
  * Compare the account with the app's own fills, then confirm that `last_equity`
- * really is the close of `session`. An account problem is returned so it can be
- * recorded; an equity value that cannot be confirmed is refused.
+ * really is the close of `session`: within tolerance of the value expected at
+ * that close, and no closer to the value expected at the previous session's
+ * close (a `last_equity` that has not updated yet). An account problem is
+ * returned so it can be recorded; an equity value that cannot be confirmed is
+ * refused.
  */
 export function assessAccount(input: {
   readonly session: string;
   readonly close: string;
+  /** The session before `session` and its close, or null when unknown. */
+  readonly previous: { readonly session: string; readonly close: string } | null;
   readonly symbol: string;
   readonly account: AccountSummary;
   readonly positions: readonly PortfolioPosition[];
@@ -141,16 +149,22 @@ export function assessAccount(input: {
   )
     problems.push('UNEXPLAINED_CASH');
 
-  const before = orders.filter((order) => orderSession(order) <= input.session);
-  const since = orders.filter((order) => orderSession(order) > input.session);
-  const positionsValue = (holdings(before).get(symbol) ?? zero).multiply(
-    Decimal.parse(input.close),
-  );
-  const expected = cash.subtract(netCash(since)).add(positionsValue);
+  /** Account value expected at the close of a session: cash then, plus holdings then. */
+  const expectedAt = (session: string, close: string) => {
+    const before = orders.filter((order) => orderSession(order) <= session);
+    const since = orders.filter((order) => orderSession(order) > session);
+    const value = (holdings(before).get(symbol) ?? zero).multiply(Decimal.parse(close));
+    return { value, equity: cash.subtract(netCash(since)).add(value) };
+  };
+  const { value: positionsValue, equity: expected } = expectedAt(input.session, input.close);
+  const gap = distance(equity, expected);
+  const stale =
+    input.previous !== null &&
+    distance(equity, expectedAt(input.previous.session, input.previous.close).equity).compare(gap) <
+      0;
   if (
     problems.length === 0 &&
-    distance(equity, expected).compare(cashTolerance.add(positionsValue.multiply(closeTolerance))) >
-      0
+    (gap.compare(cashTolerance.add(positionsValue.multiply(closeTolerance))) > 0 || stale)
   )
     throw new MeasurementError('last-equity-unconfirmed');
   return {

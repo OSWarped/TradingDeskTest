@@ -1,11 +1,11 @@
 import { composeProviders } from './app/composition-root.js';
 import { runMeasurementCommand, type MeasurementSources } from './app/measurement-command.js';
-import { validateBacktestPath } from './config/backtest-paths.js';
 import { ConfigurationError } from './config/config.js';
 import { loadExecutionConfig } from './config/execution-config.js';
-import { loadMeasurementDbPath } from './config/measurement-config.js';
+import { loadMeasurementDbPath, validateMeasurementPath } from './config/measurement-config.js';
 import { loadProviderConfig } from './config/provider-config.js';
 import { loadRiskConfig } from './config/risk-config.js';
+import type { MeasurementStore } from './core/measurement/contracts.js';
 import { liveStrategy } from './core/strategies/strategies.js';
 import { writeRunFiles } from './infrastructure/backtest/files.js';
 import { openMeasurementStore } from './infrastructure/measurement/sqlite-measurement-store.js';
@@ -44,7 +44,28 @@ async function main() {
       },
     };
   };
-  const store = openMeasurementStore({ path });
+  // Opened on first use, so a mistyped command creates no database (M07R-12).
+  let opened: MeasurementStore | undefined;
+  const open = () => (opened ??= openMeasurementStore({ path }));
+  const store: MeasurementStore = {
+    latestTrial: () => open().latestTrial(),
+    readTrial: (name) => open().readTrial(name),
+    records: (trial) => open().records(trial),
+    activity: () => open().activity(),
+    startTrial: (trial, snapshot) => {
+      open().startTrial(trial, snapshot);
+    },
+    save: (at, snapshot, daily) => {
+      open().save(at, snapshot, daily);
+    },
+    ideas: () => open().ideas(),
+    addIdea: (entry) => {
+      open().addIdea(entry);
+    },
+    close: () => {
+      opened?.close();
+    },
+  };
   try {
     process.exitCode = await runMeasurementCommand(
       process.argv.slice(2),
@@ -54,7 +75,12 @@ async function main() {
         },
         now: () => new Date().toISOString(),
       },
-      { store, sources, validatePath: validateBacktestPath, writeReport: writeRunFiles },
+      {
+        store,
+        sources,
+        validatePath: (value, option) => validateMeasurementPath(value, option),
+        writeReport: writeRunFiles,
+      },
     );
   } finally {
     store.close();

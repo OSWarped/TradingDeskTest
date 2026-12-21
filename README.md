@@ -111,7 +111,7 @@ The cycle refuses non-`PK` credentials, stopped or degraded state, closed or gua
 
 ## Scorekeeping (Milestone 07, Part 1A)
 
-Scorekeeping compares the paper account with holding SPY. It places no orders and never opens the trading databases. It is built but not yet independently reviewed. See the [M07 plan](docs/milestones/M07-SCOREKEEPING.md) and [ADR 0021](docs/architecture/decisions/0021-scorekeeping.md).
+Scorekeeping compares the paper account with holding SPY. It places no orders and never opens the trading databases. It was independently reviewed with no blocking findings; the fixes await a re-review and owner acceptance. See the [M07 plan](docs/milestones/M07-SCOREKEEPING.md) and [ADR 0021](docs/architecture/decisions/0021-scorekeeping.md).
 
 Set `MEASUREMENT_DB_PATH` to a new `.db` file outside the repository. `measure:start` and `measure:record` also need the provider, risk and paper trading settings above. These commands load `.env` if it exists.
 

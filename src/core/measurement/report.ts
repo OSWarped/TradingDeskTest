@@ -20,6 +20,8 @@ function verdictText(score: Score): string {
       return 'Too close to call: ahead of the SPY price, but not once SPY dividends are counted.';
     case 'TOO_EARLY':
       return `Too early to say: ${score.sessions} of ${String(minimumSessions)} sessions.`;
+    case 'UNCHECKED':
+      return 'No verdict yet: the latest value was saved while an order was unsettled. Run trade:status, then record again on the next session.';
     case 'NOT_VALID':
       return 'No verdict: the account changed in a way this app did not cause.';
   }

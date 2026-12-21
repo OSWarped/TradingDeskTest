@@ -1,6 +1,6 @@
 # Milestone 07: scorekeeping and dashboard (AI trader Stage 1)
 
-**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A is built and awaits independent review. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
+**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A was independently reviewed at `e27f60e` (no blocking findings) and the findings are fixed; a re-review and the owner's signature on the M07 amendment are pending. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
 
 Authorized under [AI trader: proposed scope](../proposals/AI-TRADER-SCOPE.md), Stage 1 only. Later on 2026-12-16 the owner added a view-only dashboard to Stage 1.
 
@@ -16,10 +16,15 @@ It places no orders, changes no limits and uses no AI. A failure in either part 
 
 Differences from the plan below:
 
-- The trading and risk databases are copied as plain files instead of being read through the M06 export, so recording can never make a trade cycle fail.
+- The trading and risk databases are copied as plain files instead of being read through the M06 export, so recording can never make a trade cycle fail. This needs the owner's confirmation in the M07 amendment (review finding M07R-10).
 - Risk refusal reasons come from the copied cycle records. Individual M04 decision records are not copied.
-- `last_equity` is checked against cash and shares at the session's close, so a value that has not updated yet is refused.
-- A value recorded while an order is unsettled is marked unchecked. Run `trade:status` first to settle it.
+- `last_equity` must be within $1 plus 0.1% of the shares' value of cash plus shares at the session's close, and no closer to the value at the previous session's close. A value that has not updated yet is refused, even on a quiet day (M07R-01).
+- A value recorded while an order is unsettled is marked unchecked and is not confirmed later. While the latest counted value is unchecked the report gives no verdict (`UNCHECKED`). Run `trade:status` first to settle orders (M07R-02).
+- The settings must match what the trade cycle itself last used: the strategy in the latest completed cycle, and the budget and sizing limits in its target. Otherwise recording refuses with `settings-mismatch` (M07R-03).
+- Account checks use the measurement store's full copy of the trading history, so M06 retention pruning cannot break a trial (M07R-04).
+- A weekday without a SPY bar is accepted only if it is an NYSE holiday (`src/core/measurement/calendar.ts`); otherwise recording refuses with `session-unclear` so it can be retried later (M07R-05).
+- Stored records are validated when read back, and the store confirms its journal and sync settings (M07R-07).
+- The measurement database and report folder must be outside the repository; leftover temporary copies are removed and ignored by git; the database must differ from the others by real path (M07R-08, M07R-09).
 - The report also lists profit or loss for each sale.
 
 Still to confirm with the real paper account: the three items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
@@ -75,7 +80,7 @@ Each entry has an id, the idea, a prediction written before testing, its test se
 - A pure scoring module in `core`, commands in `app`, and a separate SQLite store in `infrastructure`, using the same durable settings as the M06 store.
 - New setting `MEASUREMENT_DB_PATH`, outside the repository and distinct from the other databases.
 - Uses only the existing account, positions, clock and bars reads. No new provider endpoint or dependency.
-- Reads M06 fills through the existing export. It changes no trading or risk record.
+- Reads M06 fills from plain-file copies of the trading and risk databases (see "Part 1A as built"); the plan said through the M06 export. It changes no trading or risk record.
 - Logs contain categories and counts, not account values.
 
 # Part 1B: view-only dashboard
@@ -117,7 +122,8 @@ The AI Agents, Strategy Arena, Learning Center, Achievements and other demonstra
 
 1. That `last_equity` changes to the previous session's close by the time the command runs. M04 also left this unconfirmed. If it does not, recording refuses and the plan returns to the owner.
 2. Whether Alpaca paper accounts credit dividends. If not, the report must also show SPY without dividends, or the comparison is unfair to the strategy.
-3. How far IEX closing prices differ from official SPY closes.
+3. How far IEX closing prices differ from official SPY closes. The `last_equity` check allows 0.1% of the shares' value; if real differences are larger, recording refuses and the tolerance returns to the owner.
+4. Whether Alpaca paper charges regulatory fees on sales (SEC fee, FINRA TAF). Cash may drift by at most $1 per record, so a fee above that on a sale would break a trial (M07R-11).
 
 ## Done when
 

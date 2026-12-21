@@ -65,7 +65,8 @@ export interface Score {
   readonly status: 'ACTIVE' | 'ENDED' | 'BROKEN';
   /** Why and from which session the trial stopped counting. */
   readonly stopped: { readonly session: string; readonly reason: string } | null;
-  readonly verdict: 'AHEAD' | 'BEHIND' | 'DEPENDS_ON_DIVIDENDS' | 'TOO_EARLY' | 'NOT_VALID';
+  readonly verdict:
+    'AHEAD' | 'BEHIND' | 'DEPENDS_ON_DIVIDENDS' | 'TOO_EARLY' | 'UNCHECKED' | 'NOT_VALID';
   readonly startSession: string;
   readonly lastSession: string;
   readonly sessions: string;
@@ -216,16 +217,19 @@ export function scoreTrial(
   const end = equities.at(-1) ?? start;
   const beats = (factor: Decimal | undefined) => end.compare(start.multiply(factor ?? one)) > 0;
   const beatsTotal = beats(total.at(-1));
+  // An unchecked value is never confirmed later, so no verdict rests on one (M07R-02).
   const verdict =
     stop?.status === 'BROKEN'
       ? 'NOT_VALID'
-      : !enough
-        ? 'TOO_EARLY'
-        : beatsTotal !== beats(price.at(-1))
-          ? 'DEPENDS_ON_DIVIDENDS'
-          : beatsTotal
-            ? 'AHEAD'
-            : 'BEHIND';
+      : last.cashBasis === null
+        ? 'UNCHECKED'
+        : !enough
+          ? 'TOO_EARLY'
+          : beatsTotal !== beats(price.at(-1))
+            ? 'DEPENDS_ON_DIVIDENDS'
+            : beatsTotal
+              ? 'AHEAD'
+              : 'BEHIND';
 
   const shares = counted.flatMap((record, index) =>
     record.positionsValue === null

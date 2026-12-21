@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +16,11 @@ import {
   runMeasurementCommand,
   type MeasurementSources,
 } from '../../src/app/measurement-command.js';
-import { loadMeasurementDbPath } from '../../src/config/measurement-config.js';
+import {
+  loadMeasurementDbPath,
+  validateMeasurementPath,
+} from '../../src/config/measurement-config.js';
+import { isMarketHoliday, nyseHolidays } from '../../src/core/measurement/calendar.js';
 import type { HistoricalBar } from '../../src/core/contracts/provider-readers.js';
 import type { ExecutionRequest } from '../../src/core/domain/trading.js';
 import { clientOrderId } from '../../src/core/execution/authorizer.js';
@@ -420,17 +433,24 @@ describe('measure:record', () => {
     expect(
       (await run(['record'], '2026-12-16', { cash: '90000', held: '20', equity: '100200' })).output,
     ).toMatchObject({ valueRecorded: true, checked: false, problems: [] });
-    expect((await report()).score).toMatchObject({
+    const unchecked = await report();
+    expect(unchecked.score).toMatchObject({
+      verdict: 'UNCHECKED',
       unsettledOrders: '1',
       unrealizedProfit: null,
       uncheckedSessions: ['2026-12-15'],
     });
+    expect(unchecked.text).toContain('No verdict yet');
     settle('20', '500', 'filled', '2026-12-17T15:00:00Z');
     expect(
       (await run(['record'], '2026-12-17', { cash: '90000', held: '20', equity: '100100' })).output,
     ).toMatchObject({ checked: true, problems: [] });
     // 20 x (505 - 500) still held.
-    expect((await report()).score).toMatchObject({ status: 'ACTIVE', unrealizedProfit: '100.00' });
+    expect((await report()).score).toMatchObject({
+      status: 'ACTIVE',
+      verdict: 'TOO_EARLY',
+      unrealizedProfit: '100.00',
+    });
   });
 
   it.each([
@@ -442,6 +462,11 @@ describe('measure:record', () => {
     ['a missing closing value', { equity: null, cash: '89960', held: '20' }, 'measure-last-equity'],
     ['a gap in recent prices', { bars: market.slice(0, 1) }, 'measure-session-unclear'],
     ['no prices', { bars: [] }, 'measure-benchmark'],
+    [
+      'a negative close',
+      { bars: [...market.slice(0, 2), ['2026-12-16', '-5', '-5']] },
+      'measure-benchmark',
+    ],
     [
       'a zero price',
       { bars: [...market.slice(0, 2), ['2026-12-16', '0', '0']] },
@@ -465,6 +490,31 @@ describe('measure:record', () => {
     });
     expect(store.records('first')).toHaveLength(0);
     expect(store.activity().requests).toHaveLength(0);
+  });
+});
+
+describe('pruned trading history', () => {
+  it('keeps checking against the copied history after the trading store prunes it', async () => {
+    const { order, start, run, executionPath, store } = desk();
+    await start();
+    order('2026-12-15', 'BUY', '20', { price: '502' });
+    const held = { cash: '89960', held: '20' };
+    await run(['record'], '2026-12-16', { ...held, equity: '100160' });
+    // A short retention period prunes the filled buy from the trading store.
+    const short = openExecutionStore({
+      path: executionPath,
+      maxBytes: 64 * 1024 * 1024,
+      retentionDays: 1,
+    });
+    short.recordCycle('prune', '2026-12-17T15:00:00Z', { outcome: 'REFUSED' });
+    short.close();
+    expect(
+      (await run(['record'], '2026-12-17', { ...held, equity: '100060' })).output,
+    ).toMatchObject({
+      checked: true,
+      problems: [],
+    });
+    expect(store.activity().requests).toHaveLength(1);
   });
 });
 
@@ -518,15 +568,90 @@ describe('checks before a result counts', () => {
     });
   });
 
-  it('breaks the trial when later prices show a value was misdated', async () => {
+  it('refuses a late bar for an ordinary weekday instead of misdating the value', async () => {
+    const { start, run, store } = desk();
+    await start();
+    // The 16th is not a holiday, so its missing bar is late data: retry later.
+    const late = market.filter(([date]) => date !== '2026-12-16');
+    expect((await run(['record'], '2026-12-17', { bars: late })).output).toEqual({
+      error: 'Measurement failed',
+      category: 'measure-session-unclear',
+    });
+    expect(store.records('first')).toHaveLength(0);
+    expect((await run(['record'], '2026-12-17')).output.session).toBe('2026-12-16');
+  });
+
+  it('accepts a market holiday, and still breaks the trial if the market was open after all', async () => {
+    // Christmas 2026 is a Friday.
+    const december: [string, string, string][] = [
+      ...market,
+      ['2026-12-21', '520', '520'],
+      ['2026-12-22', '520', '520'],
+      ['2026-12-23', '520', '520'],
+      ['2026-12-24', '520', '520'],
+    ];
     const { start, run, report } = desk();
     await start();
-    // The 16th looks like a holiday on the 17th, and appears the next day.
-    const late = market.filter(([date]) => date !== '2026-12-16');
-    await run(['record'], '2026-12-17', { bars: late });
+    expect((await run(['record'], '2026-12-28', { bars: december })).output.session).toBe(
+      '2026-12-24',
+    );
     expect((await report()).score.status).toBe('ACTIVE');
-    await run(['record'], '2026-12-18');
-    expect((await report()).score.stopped).toEqual({ session: '2026-12-15', reason: 'MISDATED' });
+    // Had the market traded on the 25th, the value dated the 24th was misdated.
+    await run(['record'], '2026-12-29', {
+      bars: [...december, ['2026-12-25', '520', '520'], ['2026-12-28', '520', '520']],
+    });
+    expect((await report()).score.stopped).toEqual({ session: '2026-12-24', reason: 'MISDATED' });
+  });
+
+  it('refuses a closing value that has not updated, even on a quiet day', async () => {
+    const quiet: [string, string, string][] = [
+      ['2026-12-14', '500', '500'],
+      ['2026-12-15', '500.2', '500.2'],
+    ];
+    const { order, start, run, store } = desk();
+    order('2026-12-11', 'BUY', '20', { price: '500' });
+    const held = { cash: '90000', held: '20', bars: quiet };
+    expect((await start('2026-12-15', { ...held, equity: '100000' })).code).toBe(0);
+    // SPY moved 0.04%: yesterday's value is within the tolerance, but closer to the old close.
+    expect((await run(['record'], '2026-12-16', { ...held, equity: '100000' })).output).toEqual({
+      error: 'Measurement failed',
+      category: 'measure-last-equity-unconfirmed',
+    });
+    expect(store.records('first')).toHaveLength(0);
+    // 0.3% of the shares' value away from the close: more than IEX and official closes differ.
+    expect((await run(['record'], '2026-12-16', { ...held, equity: '100034' })).output).toEqual({
+      error: 'Measurement failed',
+      category: 'measure-last-equity-unconfirmed',
+    });
+    expect(
+      (await run(['record'], '2026-12-16', { ...held, equity: '100004' })).output,
+    ).toMatchObject({ valueRecorded: true, checked: true, problems: [] });
+  });
+
+  it('checks the settings the trade cycle itself last used', async () => {
+    const { start, execution } = desk();
+    const cycle = (at: string, overrides: Record<string, unknown>) => {
+      const key = {
+        strategy: 'S-TREND',
+        version: '1',
+        parameters: { symbol: 'SPY', smaDays: '100' },
+        weights: { SPY: '1' },
+        maxPositionPct: '10',
+        cashReservePct: '5',
+        budgetUsd: '100000',
+        ...overrides,
+      };
+      execution.recordCycle(at, `${at}T15:00:00Z`, {
+        outcome: 'COMPLETED',
+        strategy: { id: 'S-TREND', version: '1', parameters: { symbol: 'SPY', smaDays: '100' } },
+        target: { key: JSON.stringify(key) },
+      });
+    };
+    // The scheduled task ran with a 20% position cap; this process's settings say 10%.
+    cycle('2026-12-11', { maxPositionPct: '20' });
+    expect((await start()).output.category).toBe('measure-settings-mismatch');
+    cycle('2026-12-14', {});
+    expect((await start()).code).toBe(0);
   });
 
   it('uses the adjusted price across a split', async () => {
@@ -646,6 +771,35 @@ describe('reading the trading databases', () => {
     expect(existsSync(target)).toBe(false);
   });
 
+  it('refuses a copy when the file changes between its two identical reads', () => {
+    const { executionPath } = desk();
+    const target = join(root, 'target.db');
+    const original = readFileSync(executionPath);
+    // A write lands after the reads: both reads match, but the size changed.
+    expect(() => {
+      copyQuietDatabase(executionPath, target, () => {
+        appendFileSync(executionPath, 'x');
+        return original;
+      });
+    }).toThrow('trading-busy');
+    writeFileSync(executionPath, original);
+    // Same size, but the file was modified meanwhile.
+    expect(() => {
+      copyQuietDatabase(executionPath, target, () => {
+        utimesSync(executionPath, new Date(2030, 0, 1), new Date(2030, 0, 1));
+        return original;
+      });
+    }).toThrow('trading-busy');
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it('refuses a trading database larger than the copy limit', () => {
+    const { executionPath } = desk();
+    expect(() => {
+      copyQuietDatabase(executionPath, join(root, 'target.db'), undefined, 1024n);
+    }).toThrow('source-size');
+  });
+
   it('refuses when the trading history no longer matches its copy', async () => {
     const { order, start, run, store, executionPath, storePath, riskPath } = desk();
     order('2026-12-11', 'BUY', '1', { filled: '0', status: 'expired' });
@@ -699,6 +853,55 @@ describe('measurement store', () => {
     }
   });
 
+  it('saves nothing when the store fails during a save', async () => {
+    const { start, store, executionPath, riskPath, storePath } = desk();
+    await start();
+    const snapshot = readTradingSnapshot({
+      executionDbPath: executionPath,
+      riskDbPath: riskPath,
+      workPath: storePath,
+    });
+    const before = store.activity();
+    const record = store.latestTrial()?.baseline;
+    if (!record) throw new Error('missing baseline');
+    // A record for an unknown trial breaks the foreign key inside the transaction.
+    expect(() => {
+      store.save('2026-12-16T15:30:00Z', snapshot, {
+        trial: 'unknown',
+        record: { ...record, session: '2026-12-15' },
+      });
+    }).toThrow('store');
+    expect(store.activity()).toEqual(before);
+    expect(store.records('unknown')).toHaveLength(0);
+  });
+
+  it('refuses a stored record that does not have the saved shape', async () => {
+    const { start, storePath, store } = desk();
+    await start();
+    const db = new DatabaseSync(storePath);
+    try {
+      db.prepare('INSERT INTO daily(trial, session, record_json) VALUES(?,?,?)').run(
+        'first',
+        '2026-12-15',
+        '{"session":"2026-12-15"}',
+      );
+    } finally {
+      db.close();
+    }
+    expect(() => store.records('first')).toThrow('store-record');
+  });
+
+  it('removes copies left behind by a run that was killed', () => {
+    const { storePath } = desk();
+    const stale = `${storePath}.0b8d3c1e-8a7f-4a52-9d3e-0f2c4b6a8e10.copy`;
+    const other = join(root, 'keep.copy');
+    writeFileSync(stale, 'trading data');
+    writeFileSync(other, 'not ours');
+    openMeasurementStore({ path: storePath }).close();
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
   it('refuses a file that is not a measurement database', () => {
     const path = join(root, 'other.db');
     writeFileSync(path, 'not a database at all, only some text'.repeat(40));
@@ -732,5 +935,58 @@ describe('measurement store', () => {
       { MEASUREMENT_DB_PATH: path, RISK_DECISION_DB_PATH: path },
     ])
       expect(() => loadMeasurementDbPath(env)).toThrow('MEASUREMENT_DB_PATH');
+  });
+
+  it('refuses paths inside the repository', () => {
+    const repository = join(root, 'repo');
+    const inside = join(repository, 'data', 'm.db');
+    expect(() =>
+      loadMeasurementDbPath({ MEASUREMENT_DB_PATH: inside }, (p) => p, repository),
+    ).toThrow('MEASUREMENT_DB_PATH must be outside the repository');
+    expect(() =>
+      validateMeasurementPath(join(repository, 'out'), '--out', (p) => p, repository),
+    ).toThrow('--out must be outside the repository');
+    expect(validateMeasurementPath(join(root, 'out'), '--out', (p) => p, repository)).toBe(
+      join(root, 'out'),
+    );
+  });
+
+  it('compares real paths, so another name for the trading database is refused', () => {
+    const own = join(root, 'm.db');
+    const alias = join(root, 'alias.db');
+    writeFileSync(own, '');
+    writeFileSync(alias, '');
+    const realpath = (p: string) => (p.toLowerCase() === alias.toLowerCase() ? own : p);
+    expect(() =>
+      loadMeasurementDbPath(
+        { MEASUREMENT_DB_PATH: own, EXECUTION_DB_PATH: alias },
+        realpath,
+        join(root, 'repo'),
+      ),
+    ).toThrow('MEASUREMENT_DB_PATH must be distinct');
+  });
+});
+
+describe('market holidays', () => {
+  it('lists the NYSE holidays, with weekend rules', () => {
+    expect(nyseHolidays(2026)).toEqual([
+      '2026-01-01',
+      '2026-01-19',
+      '2026-02-16',
+      '2026-04-03',
+      '2026-05-25',
+      '2026-06-19',
+      '2026-07-03',
+      '2026-09-07',
+      '2026-11-26',
+      '2026-12-25',
+    ]);
+    // New Year's Day 2022 was a Saturday and was not observed on the Friday before.
+    expect(nyseHolidays(2022)).not.toContain('2021-12-31');
+    expect(nyseHolidays(2022)).toContain('2022-06-20');
+    expect(nyseHolidays(2021)).not.toContain('2021-06-18');
+    expect(nyseHolidays(2027)).toContain('2027-03-26');
+    expect(isMarketHoliday('2025-01-09')).toBe(true);
+    expect(isMarketHoliday('2026-12-24')).toBe(false);
   });
 });

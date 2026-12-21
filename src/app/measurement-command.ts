@@ -10,12 +10,15 @@ import {
   type BenchmarkPoint,
   type DailyRecord,
   type MeasurementStore,
+  type TradingActivity,
   type TradingSnapshot,
   type TrialSettings,
 } from '../core/measurement/contracts.js';
+import { isMarketHoliday } from '../core/measurement/calendar.js';
 import { assessAccount, measuredOrders } from '../core/measurement/ledger.js';
 import { renderScore } from '../core/measurement/report.js';
 import { scoreTrial, settingsIdOf } from '../core/measurement/scoring.js';
+import { plainAmount } from '../core/execution/target.js';
 import { canonicalJson, digest, type CanonicalValue } from '../core/risk/canonical.js';
 import { nanosPerSecond, parseInstant } from '../core/risk/instant.js';
 import { ConfigurationError } from '../config/config.js';
@@ -74,12 +77,15 @@ const latest = (benchmark: Benchmark): BenchmarkPoint => benchmark.at(-1) ?? ben
 const shift = (date: string, days: number) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
 
-/** Weekdays strictly between two dates. One can be a holiday; two cannot. */
-function weekdaysBetween(from: string, to: string): number {
+/**
+ * Weekdays strictly between two dates that were not market holidays. Any such
+ * day means a bar is missing, so the session cannot be dated (M07R-05).
+ */
+function missingSessions(from: string, to: string): number {
   let count = 0;
   for (let date = shift(from, 1); date < to; date = shift(date, 1)) {
     const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-    if (day !== 0 && day !== 6) count += 1;
+    if (day !== 0 && day !== 6 && !isMarketHoliday(date)) count += 1;
   }
   return count;
 }
@@ -117,12 +123,18 @@ async function closes(
   throw new MeasurementError('benchmark');
 }
 
+interface LoadedBenchmark {
+  readonly benchmark: Benchmark;
+  /** The close before the latest, used to spot a `last_equity` that has not updated. */
+  readonly previous: BenchmarkPoint | null;
+}
+
 /** SPY closes before `today`: all of them since `from`, or only the latest. */
 async function loadBenchmark(
   reader: MarketDataReader,
   today: string,
   from: string | null,
-): Promise<Benchmark> {
+): Promise<LoadedBenchmark> {
   const start = from ?? shift(today, -10);
   const end = shift(today, -1);
   const [raw, adjusted] = await Promise.all([
@@ -137,16 +149,18 @@ async function loadBenchmark(
   const [first, ...rest] = points;
   if (!first || adjusted.size !== raw.size) throw new MeasurementError('benchmark');
   const last = latest([first, ...rest]);
-  if (weekdaysBetween(last.date, today) > 1) throw new MeasurementError('session-unclear');
-  if (from === null) return [last];
+  if (missingSessions(last.date, today) > 0) throw new MeasurementError('session-unclear');
+  const previous = points.at(-2) ?? null;
+  if (from === null) return { benchmark: [last], previous };
   if (first.date !== from) throw new MeasurementError('benchmark');
-  return [first, ...rest];
+  return { benchmark: [first, ...rest], previous };
 }
 
 interface AccountView {
   readonly summary: AccountSummary;
   readonly positions: readonly PortfolioPosition[];
   readonly benchmark: Benchmark;
+  readonly previous: BenchmarkPoint | null;
 }
 
 interface Observation {
@@ -172,7 +186,7 @@ async function observe(sources: MeasurementSources, from: string | null): Promis
   const before = read();
   if (!clock.isOpen) return { at, snapshot: before, account: null };
   const today = newYorkSessionOpen(at).slice(0, 10);
-  const [summary, positions, benchmark] = await Promise.all([
+  const [summary, positions, { benchmark, previous }] = await Promise.all([
     sources.brokerage.getAccount(),
     sources.brokerage.getPositions(),
     loadBenchmark(sources.marketData, today, from),
@@ -180,12 +194,74 @@ async function observe(sources: MeasurementSources, from: string | null): Promis
   const snapshot = read();
   const identity = (value: TradingSnapshot) => digest(value as unknown as CanonicalValue);
   if (identity(snapshot) !== identity(before)) throw new MeasurementError('cycle-running');
-  return { at, snapshot, account: { summary, positions, benchmark } };
+  return { at, snapshot, account: { summary, positions, benchmark, previous } };
+}
+
+/**
+ * Everything the app has recorded: the measurement store's cumulative copy,
+ * updated with the latest trading snapshot. The trading store may prune old
+ * records (EXECUTION_RETENTION_DAYS); the copy keeps them (M07R-04).
+ */
+function fullHistory(stored: TradingActivity, fresh: TradingActivity): TradingActivity {
+  const cycles = new Map(stored.cycles.map((cycle) => [cycle.cycleId, cycle]));
+  for (const cycle of fresh.cycles) cycles.set(cycle.cycleId, cycle);
+  const requests = new Map(stored.requests.map((request) => [request.requestId, request]));
+  for (const request of fresh.requests) requests.set(request.requestId, request);
+  const events = new Map(stored.orderEvents.map((event) => [event.seq, event]));
+  for (const event of fresh.orderEvents) events.set(event.seq, event);
+  return {
+    cycles: [...cycles.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+    requests: [...requests.values()].sort((a, b) => (a.requestId < b.requestId ? -1 : 1)),
+    orderEvents: [...events.values()].sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1)),
+  };
+}
+
+/**
+ * Settings must match what the trade cycle itself last used, not only this
+ * process's environment, which can differ from the scheduled task's (M07R-03).
+ * The latest completed cycle names its strategy, and its target key holds the
+ * sizing limits and budget.
+ */
+function checkCycleSettings(activity: TradingActivity, settings: TrialSettings): void {
+  const completed = activity.cycles
+    .map((cycle) => JSON.parse(cycle.recordJson) as Record<string, unknown>)
+    .filter((record) => record.outcome === 'COMPLETED');
+  const strategy = completed.findLast((record) => typeof record.strategy === 'object')?.strategy as
+    { id?: unknown; version?: unknown; parameters?: unknown } | undefined;
+  const same = (a: unknown, b: unknown) =>
+    canonicalJson(a as CanonicalValue) === canonicalJson(b as CanonicalValue);
+  if (
+    strategy &&
+    (strategy.id !== settings.strategyId ||
+      strategy.version !== settings.strategyVersion ||
+      !same(strategy.parameters, settings.parameters))
+  )
+    throw new MeasurementError('settings-mismatch');
+  const target = completed.findLast(
+    (record) => typeof (record.target as { key?: unknown } | undefined)?.key === 'string',
+  )?.target as { key: string } | undefined;
+  if (!target) return;
+  let key: Record<string, unknown>;
+  try {
+    key = JSON.parse(target.key) as Record<string, unknown>;
+  } catch {
+    throw new MeasurementError('activity');
+  }
+  if (
+    key.strategy !== settings.strategyId ||
+    key.version !== settings.strategyVersion ||
+    !same(key.parameters, settings.parameters) ||
+    key.maxPositionPct !== plainAmount(settings.maxPositionPct) ||
+    key.cashReservePct !== plainAmount(settings.cashReservePct) ||
+    key.budgetUsd !== plainAmount(settings.budgetUsd)
+  )
+    throw new MeasurementError('settings-mismatch');
 }
 
 function dailyRecord(
   seen: Observation,
-  { summary, positions, benchmark }: AccountView,
+  { summary, positions, benchmark, previous }: AccountView,
+  history: TradingActivity,
   settingsId: string,
   previousBasis: string | null,
 ): DailyRecord {
@@ -193,10 +269,11 @@ function dailyRecord(
   const assessment = assessAccount({
     session: close.date,
     close: close.raw,
+    previous: previous ? { session: previous.date, close: previous.raw } : null,
     symbol: benchmarkSymbol,
     account: summary,
     positions,
-    orders: measuredOrders(seen.snapshot.activity),
+    orders: measuredOrders(history),
     previousBasis,
   });
   return { session: close.date, observedAt: seen.at, settingsId, ...assessment, benchmark };
@@ -223,8 +300,10 @@ async function start(args: readonly string[], deps: MeasurementDeps) {
   const seen = await observe(sources, null);
   if (!seen.account) throw new MeasurementError('market-closed');
   const { settings } = sources;
+  const history = fullHistory(deps.store.activity(), seen.snapshot.activity);
+  checkCycleSettings(history, settings);
   const settingsId = settingsIdOf(settings);
-  const baseline = dailyRecord(seen, seen.account, settingsId, null);
+  const baseline = dailyRecord(seen, seen.account, history, settingsId, null);
   // A trial must start from a state the app can fully explain.
   if (baseline.problems.length > 0) throw new MeasurementError('positions-unexplained');
   if (baseline.cashBasis === null) throw new MeasurementError('orders-unsettled');
@@ -250,9 +329,12 @@ async function record(args: readonly string[], deps: MeasurementDeps) {
   const known = [trial.baseline, ...store.records(trial.name)];
   const session = latest(seen.account.benchmark).date;
   if (known.some((entry) => entry.session >= session)) return skipped('already-recorded');
+  const history = fullHistory(store.activity(), seen.snapshot.activity);
+  checkCycleSettings(history, sources.settings);
   const daily = dailyRecord(
     seen,
     seen.account,
+    history,
     settingsIdOf(sources.settings),
     known.findLast((entry) => entry.cashBasis !== null)?.cashBasis ?? null,
   );
