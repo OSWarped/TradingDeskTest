@@ -158,14 +158,21 @@ export function assessAccount(input: {
   };
   const { value: positionsValue, equity: expected } = expectedAt(input.session, input.close);
   const gap = distance(equity, expected);
+  const allowed = cashTolerance.add(positionsValue.multiply(closeTolerance));
+  /**
+   * A value nearer the previous close's expected value is stale, but only when the two
+   * expected values are further apart than the tolerance; otherwise they cannot be told
+   * apart and a stale value is within tolerance of the right one anyway.
+   */
+  const previousExpected =
+    input.previous === null
+      ? null
+      : expectedAt(input.previous.session, input.previous.close).equity;
   const stale =
-    input.previous !== null &&
-    distance(equity, expectedAt(input.previous.session, input.previous.close).equity).compare(gap) <
-      0;
-  if (
-    problems.length === 0 &&
-    (gap.compare(cashTolerance.add(positionsValue.multiply(closeTolerance))) > 0 || stale)
-  )
+    previousExpected !== null &&
+    distance(expected, previousExpected).compare(allowed) > 0 &&
+    distance(equity, previousExpected).compare(gap) < 0;
+  if (problems.length === 0 && (gap.compare(allowed) > 0 || stale))
     throw new MeasurementError('last-equity-unconfirmed');
   return {
     equity: input.account.lastEquity,

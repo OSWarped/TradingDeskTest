@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,6 +13,7 @@ import {
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   runMeasurementCommand,
@@ -18,6 +21,8 @@ import {
 } from '../../src/app/measurement-command.js';
 import {
   loadMeasurementDbPath,
+  repositoryRoot,
+  repositoryRoots,
   validateMeasurementPath,
 } from '../../src/config/measurement-config.js';
 import { isMarketHoliday, nyseHolidays } from '../../src/core/measurement/calendar.js';
@@ -554,6 +559,23 @@ describe('checks before a result counts', () => {
     expect((await report()).score.status).toBe('BROKEN');
   });
 
+  it('says an ended trial whose last counted value is unchecked can never be checked', async () => {
+    const { order, start, run, report } = desk();
+    await start();
+    order('2026-12-15', 'BUY', '20', { filled: '0', status: 'accepted' });
+    await run(['record'], '2026-12-16', { cash: '90000', held: '20', equity: '100200' });
+    await run(['record'], '2026-12-17', {
+      cash: '90000',
+      held: '20',
+      equity: '100100',
+      settings: { maxPositionPct: '20' },
+    });
+    const ended = await report();
+    expect(ended.score).toMatchObject({ status: 'ENDED', verdict: 'UNCHECKED' });
+    expect(ended.text).toContain('can never be checked');
+    expect(ended.text).not.toContain('record again');
+  });
+
   it('ends the trial when the settings change, but not when they are rewritten', async () => {
     const { start, run, report } = desk();
     await start();
@@ -603,33 +625,49 @@ describe('checks before a result counts', () => {
     expect((await report()).score.stopped).toEqual({ session: '2026-12-24', reason: 'MISDATED' });
   });
 
-  it('refuses a closing value that has not updated, even on a quiet day', async () => {
+  it('accepts a quiet day it cannot tell apart from the previous close', async () => {
     const quiet: [string, string, string][] = [
       ['2026-12-14', '500', '500'],
       ['2026-12-15', '500.2', '500.2'],
     ];
-    const { order, start, run, store } = desk();
+    const { order, start, run } = desk();
     order('2026-12-11', 'BUY', '20', { price: '500' });
     const held = { cash: '90000', held: '20', bars: quiet };
     expect((await start('2026-12-15', { ...held, equity: '100000' })).code).toBe(0);
-    // SPY moved 0.04%: yesterday's value is within the tolerance, but closer to the old close.
-    expect((await run(['record'], '2026-12-16', { ...held, equity: '100000' })).output).toEqual({
-      error: 'Measurement failed',
-      category: 'measure-last-equity-unconfirmed',
-    });
-    expect(store.records('first')).toHaveLength(0);
     // 0.3% of the shares' value away from the close: more than IEX and official closes differ.
     expect((await run(['record'], '2026-12-16', { ...held, equity: '100034' })).output).toEqual({
       error: 'Measurement failed',
       category: 'measure-last-equity-unconfirmed',
     });
+    // SPY moved 0.04%: the two closes are $4 apart, inside the $11 tolerance, so the
+    // stale-value rule cannot apply and a value equal to the old close is accepted (M07RR-01).
     expect(
-      (await run(['record'], '2026-12-16', { ...held, equity: '100004' })).output,
+      (await run(['record'], '2026-12-16', { ...held, equity: '100000' })).output,
+    ).toMatchObject({ valueRecorded: true, checked: true, problems: [] });
+  });
+
+  it('refuses a closing value that has not updated when the closes differ by more than the tolerance', async () => {
+    const moved: [string, string, string][] = [
+      ['2026-12-14', '500', '500'],
+      ['2026-12-15', '500.6', '500.6'],
+    ];
+    const { order, start, run, store } = desk();
+    order('2026-12-11', 'BUY', '200', { price: '500' });
+    const held = { cash: '0', held: '200', bars: moved };
+    expect((await start('2026-12-15', { ...held, equity: '100000' })).code).toBe(0);
+    // Expected 100120, previous 100000, tolerance $101.12: 100050 is within it but nearer the old close.
+    expect((await run(['record'], '2026-12-16', { ...held, equity: '100050' })).output).toEqual({
+      error: 'Measurement failed',
+      category: 'measure-last-equity-unconfirmed',
+    });
+    expect(store.records('first')).toHaveLength(0);
+    expect(
+      (await run(['record'], '2026-12-16', { ...held, equity: '100070' })).output,
     ).toMatchObject({ valueRecorded: true, checked: true, problems: [] });
   });
 
   it('checks the settings the trade cycle itself last used', async () => {
-    const { start, execution } = desk();
+    const { start, run, store, execution } = desk();
     const cycle = (at: string, overrides: Record<string, unknown>) => {
       const key = {
         strategy: 'S-TREND',
@@ -652,6 +690,12 @@ describe('checks before a result counts', () => {
     expect((await start()).output.category).toBe('measure-settings-mismatch');
     cycle('2026-12-14', {});
     expect((await start()).code).toBe(0);
+    // The same check on a daily record; the trading history is still copied (M07RR-05).
+    cycle('2026-12-15', { cashReservePct: '10' });
+    const before = store.activity().cycles.length;
+    expect((await run(['record'], '2026-12-16')).output.category).toBe('measure-settings-mismatch');
+    expect(store.records('first')).toHaveLength(0);
+    expect(store.activity().cycles.length).toBe(before + 1);
   });
 
   it('uses the adjusted price across a split', async () => {
@@ -891,6 +935,35 @@ describe('measurement store', () => {
     expect(() => store.records('first')).toThrow('store-record');
   });
 
+  it('refuses a store that cannot keep a rollback journal on disk', () => {
+    // An in-memory database keeps journal_mode=memory whatever is asked.
+    expect(() => openMeasurementStore({ path: ':memory:' })).toThrow('store-settings');
+  });
+
+  it('refuses to save a record it could not read back', async () => {
+    const { start, store, executionPath, riskPath, storePath } = desk();
+    await start();
+    const snapshot = readTradingSnapshot({
+      executionDbPath: executionPath,
+      riskDbPath: riskPath,
+      workPath: storePath,
+    });
+    const record = store.latestTrial()?.baseline;
+    if (!record) throw new Error('missing baseline');
+    const before = store.activity();
+    expect(() => {
+      store.save('2026-12-16T15:30:00Z', snapshot, {
+        trial: 'first',
+        record: { ...record, session: '2026-12-16', cashBasis: `1.${'1'.repeat(19)}` },
+      });
+    }).toThrow('record-invalid');
+    expect(store.records('first')).toHaveLength(0);
+    expect(store.activity()).toEqual(before);
+    expect(() => {
+      store.addIdea({ id: 'x', at: 'not a time', status: 'PROPOSED', idea: 'a', prediction: 'b' });
+    }).toThrow('record-invalid');
+  });
+
   it('removes copies left behind by a run that was killed', () => {
     const { storePath } = desk();
     const stale = `${storePath}.0b8d3c1e-8a7f-4a52-9d3e-0f2c4b6a8e10.copy`;
@@ -951,6 +1024,32 @@ describe('measurement store', () => {
     );
   });
 
+  it('refuses repository paths written another way or reached through a junction', () => {
+    const repository = join(root, 'repo');
+    const junction = join(root, 'link');
+    mkdirSync(junction);
+    const realpath = (p: string) =>
+      p.toLowerCase().startsWith(junction.toLowerCase())
+        ? repository + p.slice(junction.length)
+        : p;
+    for (const value of [`${repository}. \\m.db`, join(junction, 'new', 'm.db')])
+      expect(() => validateMeasurementPath(value, '--out', realpath, repository)).toThrow(
+        '--out must be outside the repository',
+      );
+  });
+
+  it('treats the main checkout of a git worktree as the repository too', () => {
+    const worktree = join(root, 'wt');
+    const main = join(root, 'main');
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), `gitdir: ${main}/.git/worktrees/wt\n`);
+    expect(repositoryRoots(worktree)).toEqual([worktree, main]);
+    expect(repositoryRoots(main)).toEqual([main]);
+    expect(() =>
+      validateMeasurementPath(join(main, 'data', 'm.db'), '--out', (p) => p, worktree),
+    ).toThrow('--out must be outside the repository');
+  });
+
   it('compares real paths, so another name for the trading database is refused', () => {
     const own = join(root, 'm.db');
     const alias = join(root, 'alias.db');
@@ -989,4 +1088,23 @@ describe('market holidays', () => {
     expect(isMarketHoliday('2025-01-09')).toBe(true);
     expect(isMarketHoliday('2026-12-24')).toBe(false);
   });
+});
+
+describe('the measure entry point', () => {
+  const entry = fileURLToPath(new URL('../../src/measure.ts', import.meta.url));
+  const loader = import.meta.resolve('tsx');
+  const measure = (path: string, args: string[]) =>
+    spawnSync(process.execPath, ['--import', loader, entry, ...args], {
+      cwd: root,
+      env: { SystemRoot: process.env.SystemRoot, MEASUREMENT_DB_PATH: path },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+  it('creates no database for a mistyped command or a refused report folder', () => {
+    const path = join(root, 'store', 'm.db');
+    expect(measure(path, ['recrod']).status).toBe(2);
+    expect(measure(path, ['report', '--out', join(repositoryRoot, 'out')]).status).toBe(1);
+    expect(existsSync(join(root, 'store'))).toBe(false);
+  }, 90_000);
 });

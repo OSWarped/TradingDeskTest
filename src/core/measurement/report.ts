@@ -21,7 +21,9 @@ function verdictText(score: Score): string {
     case 'TOO_EARLY':
       return `Too early to say: ${score.sessions} of ${String(minimumSessions)} sessions.`;
     case 'UNCHECKED':
-      return 'No verdict yet: the latest value was saved while an order was unsettled. Run trade:status, then record again on the next session.';
+      return score.status === 'ENDED'
+        ? 'No verdict: the trial ended, and its last counted value was saved while an order was unsettled, so it can never be checked.'
+        : 'No verdict yet: the latest value was saved while an order was unsettled. Run trade:status, then record again on the next session.';
     case 'NOT_VALID':
       return 'No verdict: the account changed in a way this app did not cause.';
   }

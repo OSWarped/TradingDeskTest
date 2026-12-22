@@ -125,6 +125,17 @@ function parsed<T>(schema: z.ZodType<T>, value: string): T {
   return result.data;
 }
 
+/**
+ * JSON for a record about to be saved, checked against the same schema it is read
+ * back with: the tables are append-only, so a record that could not be read back
+ * would block its trial for good (M07RR-06).
+ */
+function storable<T>(schema: z.ZodType<T>, value: unknown): string {
+  const text = json(value);
+  if (!schema.safeParse(JSON.parse(text)).success) throw new MeasurementError('record-invalid');
+  return text;
+}
+
 /** Copies left behind by a run that was killed (`<store>.<uuid>.copy`, M07R-08). */
 function removeStaleCopies(path: string): void {
   const prefix = `${basename(path)}.`;
@@ -219,7 +230,10 @@ function openDatabase(path: string): DatabaseSync {
     if (!version) {
       db.prepare("INSERT INTO meta(key,value) VALUES('schema',?)").run(measurementSchemaVersion);
       for (const idea of seedIdeas)
-        db.prepare('INSERT INTO ideas(idea_id, entry_json) VALUES(?,?)').run(idea.id, json(idea));
+        db.prepare('INSERT INTO ideas(idea_id, entry_json) VALUES(?,?)').run(
+          idea.id,
+          storable(ideaSchema, idea),
+        );
     }
     db.exec('COMMIT');
     return db;
@@ -269,7 +283,10 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
         if (db.prepare('SELECT 1 FROM trials WHERE name=?').get(trial.name))
           throw new MeasurementError('trial-exists');
         copyActivity(db, snapshot, trial.startedAt);
-        db.prepare('INSERT INTO trials(name, trial_json) VALUES(?,?)').run(trial.name, json(trial));
+        db.prepare('INSERT INTO trials(name, trial_json) VALUES(?,?)').run(
+          trial.name,
+          storable(trialSchema, trial),
+        );
       });
     },
     save: (at, snapshot, daily) => {
@@ -279,7 +296,7 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
           db.prepare('INSERT INTO daily(trial, session, record_json) VALUES(?,?,?)').run(
             daily.trial,
             daily.record.session,
-            json(daily.record),
+            storable(dailySchema, daily.record),
           );
       });
     },
@@ -296,7 +313,10 @@ export function openMeasurementStore(options: { readonly path: string }): Measur
           throw new MeasurementError('idea-exists');
         if (!known && (idea.idea === undefined || idea.prediction === undefined))
           throw new MeasurementError('idea-unknown');
-        db.prepare('INSERT INTO ideas(idea_id, entry_json) VALUES(?,?)').run(idea.id, json(idea));
+        db.prepare('INSERT INTO ideas(idea_id, entry_json) VALUES(?,?)').run(
+          idea.id,
+          storable(ideaSchema, idea),
+        );
       });
     },
     close: () => {

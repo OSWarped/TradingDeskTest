@@ -330,7 +330,13 @@ async function record(args: readonly string[], deps: MeasurementDeps) {
   const session = latest(seen.account.benchmark).date;
   if (known.some((entry) => entry.session >= session)) return skipped('already-recorded');
   const history = fullHistory(store.activity(), seen.snapshot.activity);
-  checkCycleSettings(history, sources.settings);
+  try {
+    checkCycleSettings(history, sources.settings);
+  } catch (error) {
+    // Keep the trading history even when the value is refused (M07RR-05).
+    store.save(seen.at, seen.snapshot, null);
+    throw error;
+  }
   const daily = dailyRecord(
     seen,
     seen.account,

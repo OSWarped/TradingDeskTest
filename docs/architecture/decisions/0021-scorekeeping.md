@@ -19,7 +19,7 @@ M07 Part 1A must say whether the paper account is doing better than SPY, without
 
 - Cash, with every recorded fill undone, must stay the same to within $1. This also works across missed days.
 - Holdings must equal the recorded fills, with nothing else in the account.
-- `last_equity` must equal cash plus shares at that session's close, within $1 plus 0.1% of the shares' value, and must be no closer to the value at the previous session's close. If not, nothing is saved.
+- `last_equity` must equal cash plus shares at that session's close, within $1 plus 0.1% of the shares' value, and must be no closer to the value at the previous session's close when the two closes' expected values differ by more than that tolerance. If not, nothing is saved.
 - While an order's final state is unknown, the value is saved as unchecked. It is not confirmed later, and no verdict is given while the latest counted value is unchecked.
 - The checks use the measurement store's full copy of the trading history, so retention pruning in the trading store does not affect them.
 - The settings must match the strategy and target key of the latest completed trade cycle.
@@ -36,4 +36,4 @@ M07 Part 1A must say whether the paper account is doing better than SPY, without
 - Storage grows with the square of trial length, because each record holds the full SPY series. That is a few megabytes a year.
 - The checks assume one traded symbol, SPY. Stage 2 must extend them.
 - The holiday rules must be kept current: an unscheduled closure not in the list makes recording refuse for one day.
-- Stored records are validated on read; the measurement database and reports must be outside the repository.
+- Stored records are validated before saving and on read; the measurement database and reports must be outside the repository and, from a git worktree, outside its main checkout.

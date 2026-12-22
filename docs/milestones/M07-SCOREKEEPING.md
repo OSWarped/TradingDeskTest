@@ -1,6 +1,6 @@
 # Milestone 07: scorekeeping and dashboard (AI trader Stage 1)
 
-**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A was independently reviewed at `e27f60e` (no blocking findings) and the findings are fixed; a re-review and the owner's signature on the M07 amendment are pending. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
+**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A was independently reviewed at `e27f60e` and re-reviewed at `538cbb5`, with no blocking findings either time, and the findings of both are fixed. M07 Amendment 01 was signed by the owner on 2026-12-21. Owner acceptance of Part 1A is pending. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
 
 Authorized under [AI trader: proposed scope](../proposals/AI-TRADER-SCOPE.md), Stage 1 only. Later on 2026-12-16 the owner added a view-only dashboard to Stage 1.
 
@@ -16,18 +16,24 @@ It places no orders, changes no limits and uses no AI. A failure in either part 
 
 Differences from the plan below:
 
-- The trading and risk databases are copied as plain files instead of being read through the M06 export, so recording can never make a trade cycle fail. This needs the owner's confirmation in the M07 amendment (review finding M07R-10).
-- Risk refusal reasons come from the copied cycle records. Individual M04 decision records are not copied.
-- `last_equity` must be within $1 plus 0.1% of the shares' value of cash plus shares at the session's close, and no closer to the value at the previous session's close. A value that has not updated yet is refused, even on a quiet day (M07R-01).
-- A value recorded while an order is unsettled is marked unchecked and is not confirmed later. While the latest counted value is unchecked the report gives no verdict (`UNCHECKED`). Run `trade:status` first to settle orders (M07R-02).
-- The settings must match what the trade cycle itself last used: the strategy in the latest completed cycle, and the budget and sizing limits in its target. Otherwise recording refuses with `settings-mismatch` (M07R-03).
+- The trading and risk databases are copied as plain files instead of being read through the M06 export, so recording can never make a trade cycle fail. Confirmed by M07 Amendment 01, signed 2026-12-21 (selections S-STAGE1, C-COPY, N-READS, V-CLOSE, F-INCLUDE; review finding M07R-10).
+- Risk refusal reasons come from the copied cycle records. Individual M04 decision records are not copied. Amendment 01 C2 covers this in substance.
+- `last_equity` must be within $1 plus 0.1% of the shares' value of cash plus shares at the session's close, and no closer to the value at the previous session's close (M07R-01). The second rule applies only when the two closes' expected values differ by more than that tolerance. On a quieter day the two cannot be told apart, so a value that has not updated yet is accepted, and it is then off by less than the tolerance (M07RR-01, M07RR-07).
+- A value recorded while an order is unsettled is marked unchecked and is not confirmed later. While the latest counted value is unchecked the report gives no verdict (`UNCHECKED`). Run `trade:status` first to settle orders (M07R-02). If the trial has ended, the report says that value can never be checked (M07RR-02).
+- The settings must match what the trade cycle itself last used: the strategy in the latest completed cycle, and the budget and sizing limits in its target. Otherwise recording refuses with `settings-mismatch`, and still copies that day's trading history (M07R-03, M07RR-05). The price-limit band and the risk settings fingerprint are not in the cycle's target, so they are compared only with this process's settings.
 - Account checks use the measurement store's full copy of the trading history, so M06 retention pruning cannot break a trial (M07R-04).
 - A weekday without a SPY bar is accepted only if it is an NYSE holiday (`src/core/measurement/calendar.ts`); otherwise recording refuses with `session-unclear` so it can be retried later (M07R-05).
-- Stored records are validated when read back, and the store confirms its journal and sync settings (M07R-07).
-- The measurement database and report folder must be outside the repository; leftover temporary copies are removed and ignored by git; the database must differ from the others by real path (M07R-08, M07R-09).
+- Stored records are validated before they are saved and when read back, and the store confirms its journal and sync settings (M07R-07, M07RR-06).
+- The measurement database and report folder must be outside the repository; leftover temporary copies are removed and ignored by git; the database must differ from the others by real path (M07R-08, M07R-09). The repository check uses Windows path comparison and real paths, and also covers the main checkout when run from a git worktree (M07RR-03).
 - The report also lists profit or loss for each sale.
+- Known behaviour of the M06 fix `3b3a4a6` on this branch (Amendment 01, F-INCLUDE): while the kill switch is latched with an open buy, a sell can still be computed toward the target that was not adopted. The M04 rule limits it to shares held, and it lasts only until re-arming.
 
-Still to confirm with the real paper account: the three items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
+Reviews (reports in `%TEMP%\td-m07-evidence\`):
+
+- `review-p1a-e27f60e.md`: no blocking findings, 12 findings (M07R-01..12). Fixed in `538cbb5`; M07R-10 settled by Amendment 01. Gate 911 passed / 100 skipped.
+- `review-p1a-538cbb5.md`: all 12 resolved, no blocking findings, one minor and six nits (M07RR-01..07), all fixed on this branch. Gate: every `npm run check` step passes with two test workers, 918 passed / 100 skipped (`gate-m07-rereview-fixes-2workers.log`); the default `npm run check` twice timed out in two unrelated tests (`monitor-storage`, `trading-targets`) while other programs held the CPU at about 70%, and both pass on their own; ten deliberate breaks of the new checks all caught (`defect-probes-m07-rereview-fixes.log`).
+
+Still to confirm with the real paper account: the four items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
 
 # Part 1A: scorekeeping
 
