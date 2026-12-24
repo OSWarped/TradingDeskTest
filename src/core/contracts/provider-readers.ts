@@ -10,6 +10,8 @@ export interface AccountSummary {
   readonly transfersBlocked: boolean;
   /** Prior-session closing equity (Alpaca `last_equity`), when the provider supplies it. */
   readonly lastEquity?: string;
+  /** Alpaca's buying-power multiplier as sent; only the Stage 2 cycle reads it (M10 §4.4). */
+  readonly multiplier?: string;
 }
 
 export interface PortfolioPosition {

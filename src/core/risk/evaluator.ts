@@ -100,6 +100,8 @@ class Reader {
 interface Proposal {
   readonly id: string;
   readonly symbol: string;
+  /** Outside the allow-list: only a sell of held shares can pass (SELL-only rule). */
+  readonly offList: boolean;
   readonly side: 'BUY' | 'SELL';
   readonly quantity: Decimal;
   readonly limitPrice: Decimal;
@@ -228,10 +230,10 @@ function readProposal(
   reader.instant(source.createdAt);
   const instrument = reader.object(source.instrument);
   let symbol: string | null = null;
+  let offList = false;
   if (instrument) {
     symbol = reader.text(instrument.symbol, symbolPattern);
-    if (symbol !== null && !policy.allowedSymbols.includes(symbol))
-      reader.refuse('INSTRUMENT_NOT_ALLOWED');
+    offList = symbol !== null && !policy.allowedSymbols.includes(symbol);
     const assetClass = instrument.assetClass;
     if (typeof assetClass !== 'string')
       reader.refuse(assetClass === undefined ? 'INPUT_MISSING' : 'INPUT_INVALID');
@@ -245,6 +247,8 @@ function readProposal(
   const side = source.side;
   if (side !== 'BUY' && side !== 'SELL')
     reader.refuse(side === undefined ? 'INPUT_MISSING' : 'INPUT_INVALID');
+  if (offList && !(policy.sellHeldOutsideAllowList === true && side === 'SELL'))
+    reader.refuse('INSTRUMENT_NOT_ALLOWED');
   const orderType = source.orderType;
   if (typeof orderType !== 'string')
     reader.refuse(orderType === undefined ? 'INPUT_MISSING' : 'INPUT_INVALID');
@@ -265,7 +269,7 @@ function readProposal(
   if (limitPrice && !limitPrice.isPositive()) reader.refuse('INPUT_INVALID');
   if (!id || !symbol || (side !== 'BUY' && side !== 'SELL') || !quantity || !limitPrice)
     return null;
-  return { id, symbol, side, quantity, limitPrice };
+  return { id, symbol, offList, side, quantity, limitPrice };
 }
 
 function readSnapshot(reader: Reader, input: unknown): Snapshot | null {
@@ -574,6 +578,8 @@ function applyRules(
   computed.heldQuantity = held.toString();
 
   if (!buy) {
+    // SELL-only: an off-list sale is allowed only of shares held, by Rule 1 below.
+    if (proposal.offList) computed.sellOnly = 'true';
     // Rule 1: sells are limited to shares held and not already reserved by open sells.
     const reservedSell = sum(openFor('SELL').map((order) => order.remaining));
     const sellable = held.subtract(reservedSell);

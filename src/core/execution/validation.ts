@@ -1,13 +1,19 @@
 import type { ExecutionRequest } from '../domain/trading.js';
 import { Decimal } from '../money/decimal.js';
+import { spyAccount, type PaperAccount } from './accounts.js';
 import { clientOrderId } from './authorizer.js';
 
 const identifier = /^[!-~]{1,128}$/;
 const symbolPattern = /^[A-Z][A-Z0-9.-]{0,14}$/;
 
-export function isPaperExecutionRequest(value: unknown): value is ExecutionRequest {
+/** A request for one of `accounts` (the SPY account by default), with its own prefix. */
+export function isPaperExecutionRequest(
+  value: unknown,
+  accounts: readonly PaperAccount[] = [spyAccount],
+): value is ExecutionRequest {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
+  const account = accounts.find((known) => known.portfolioId === request.portfolioId);
   if (
     request.mode !== 'PAPER' ||
     typeof request.id !== 'string' ||
@@ -22,11 +28,11 @@ export function isPaperExecutionRequest(value: unknown): value is ExecutionReque
     !identifier.test(request.initiatingEventId) ||
     typeof request.correlationId !== 'string' ||
     !identifier.test(request.correlationId) ||
-    request.portfolioId !== 'paper-main' ||
+    account === undefined ||
     typeof request.authorizedAt !== 'string' ||
     !Number.isFinite(Date.parse(request.authorizedAt)) ||
     typeof request.clientOrderId !== 'string' ||
-    request.clientOrderId !== clientOrderId(request.decisionRecordId)
+    request.clientOrderId !== clientOrderId(request.decisionRecordId, account)
   )
     return false;
   const order = request.order;

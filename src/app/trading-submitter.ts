@@ -1,4 +1,5 @@
 import type { ExecutionStore, PaperOrderPort, ProviderOrder } from '../core/execution/contracts.js';
+import { spyAccount, type PaperAccount } from '../core/execution/accounts.js';
 import { isPaperExecutionRequest } from '../core/execution/validation.js';
 import { Decimal } from '../core/money/decimal.js';
 
@@ -13,6 +14,7 @@ export function createTradingSubmitter(
   store: ExecutionStore,
   orders: PaperOrderPort,
   now: () => string,
+  account: PaperAccount = spyAccount,
 ) {
   const sameDecimal = (left: string | null, right: string) => {
     if (left === null) return false;
@@ -33,7 +35,7 @@ export function createTradingSubmitter(
   return {
     async submit(requestId: string, signal?: AbortSignal): Promise<ProviderOrder> {
       const stored = store.readRequest(requestId);
-      if (stored?.state !== 'SUBMITTING' || !isPaperExecutionRequest(stored.request))
+      if (stored?.state !== 'SUBMITTING' || !isPaperExecutionRequest(stored.request, [account]))
         throw new SubmissionError('request');
       try {
         const order = await orders.submit(stored.request, signal);
@@ -59,7 +61,7 @@ export function createTradingSubmitter(
     },
     async refreshSubmitted(signal?: AbortSignal): Promise<readonly ProviderOrder[]> {
       const submitted = store.listActiveSubmitted();
-      if (submitted.some((stored) => !isPaperExecutionRequest(stored.request)))
+      if (submitted.some((stored) => !isPaperExecutionRequest(stored.request, [account])))
         throw new SubmissionError('request');
       const result: ProviderOrder[] = [];
       for (const stored of submitted) {

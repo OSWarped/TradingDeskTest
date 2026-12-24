@@ -10,6 +10,7 @@ import type {
 } from '../../core/execution/contracts.js';
 import { nanosPerSecond, parseInstant } from '../../core/risk/instant.js';
 import { Decimal } from '../../core/money/decimal.js';
+import { spyAccount, type PaperAccount } from '../../core/execution/accounts.js';
 import { isPaperExecutionRequest } from '../../core/execution/validation.js';
 import { parseTarget } from '../../core/execution/target.js';
 
@@ -36,11 +37,49 @@ CREATE TRIGGER IF NOT EXISTS owner_actions_no_delete BEFORE DELETE ON owner_acti
 CREATE TRIGGER IF NOT EXISTS cycle_records_no_update BEFORE UPDATE ON cycle_records BEGIN SELECT RAISE(ABORT,'EXECUTION_APPEND_ONLY'); END;
 CREATE TRIGGER IF NOT EXISTS cycle_records_retention_only BEFORE DELETE ON cycle_records WHEN OLD.at_ns >= CAST((SELECT value FROM meta WHERE key='prune_before_ns') AS INTEGER) BEGIN SELECT RAISE(ABORT,'EXECUTION_RETENTION_ONLY'); END;`;
 
-export function openExecutionStore(options: {
+/**
+ * Ties a store to one account (M10 §4.3). The SPY store (M06) keeps no marker, so
+ * its file is unchanged; it refuses a store marked for another account. A Stage 2
+ * store is marked when it is new and refuses to open as any other account.
+ */
+function bindAccount(db: DatabaseSync, account: PaperAccount): void {
+  const marker = db.prepare("SELECT value FROM meta WHERE key='account'").get() as
+    { value: string } | undefined;
+  if (account.portfolioId === spyAccount.portfolioId) {
+    if (marker !== undefined) throw new ExecutionStoreError('account');
+    return;
+  }
+  if (marker !== undefined) {
+    if (marker.value !== account.portfolioId) throw new ExecutionStoreError('account');
+    return;
+  }
+  const used =
+    db.prepare('SELECT 1 FROM requests LIMIT 1').get() !== undefined ||
+    db.prepare('SELECT 1 FROM cycle_records LIMIT 1').get() !== undefined;
+  if (used) throw new ExecutionStoreError('account');
+  db.prepare("INSERT INTO meta(key,value) VALUES('account',?)").run(account.portfolioId);
+}
+
+export interface ExecutionStoreOptions {
   readonly path: string;
   readonly maxBytes: number;
   readonly retentionDays: number;
-}): ExecutionStore {
+  /** The account this store belongs to; the SPY account (M06) when absent. */
+  readonly account?: PaperAccount;
+}
+
+export function openExecutionStore(options: ExecutionStoreOptions): ExecutionStore {
+  return createExecutionStore(options).store;
+}
+
+/** The store with its connection, for the Stage 2 store that extends it. */
+export function createExecutionStore(options: ExecutionStoreOptions): {
+  readonly store: ExecutionStore;
+  readonly db: DatabaseSync;
+  readonly transaction: <T>(work: () => T) => T;
+  readonly fills: () => ReadonlyMap<string, Decimal>;
+} {
+  const account = options.account ?? spyAccount;
   const entry = lstatSync(options.path, { throwIfNoEntry: false });
   if (entry && (!entry.isFile() || entry.nlink !== 1)) throw new ExecutionStoreError('path');
   for (const suffix of ['-wal', '-shm'])
@@ -61,6 +100,7 @@ export function openExecutionStore(options: {
       value: string;
     };
     if (version.value !== executionSchemaVersion) throw new ExecutionStoreError('schema');
+    bindAccount(db, account);
     db.prepare('INSERT OR IGNORE INTO control(id,stopped) VALUES(1,0)').run();
     db.exec('COMMIT');
   } catch (error) {
@@ -91,27 +131,56 @@ export function openExecutionStore(options: {
     if (parsed === null) throw new ExecutionStoreError('time');
     return parsed;
   };
-  return {
+  /** Filled shares by symbol from the latest state of every stored request. */
+  const fills = (): ReadonlyMap<string, Decimal> => {
+    const rows = db
+      .prepare(
+        `SELECT r.request_json, e.order_json FROM requests r JOIN order_events e ON e.seq=(SELECT MAX(e2.seq) FROM order_events e2 WHERE e2.request_id=r.request_id)`,
+      )
+      .all() as { request_json: string; order_json: string }[];
+    const totals = new Map<string, Decimal>();
+    for (const row of rows) {
+      const request = JSON.parse(row.request_json) as ExecutionRequest;
+      const decodedOrder: unknown = JSON.parse(row.order_json);
+      if (
+        !isPaperExecutionRequest(request, [account]) ||
+        typeof decodedOrder !== 'object' ||
+        decodedOrder === null ||
+        !('filledQuantity' in decodedOrder) ||
+        typeof decodedOrder.filledQuantity !== 'string'
+      )
+        throw new ExecutionStoreError('state');
+      const order = decodedOrder as ProviderOrder;
+      const filled = Decimal.parse(order.filledQuantity);
+      const total = totals.get(request.order.symbol) ?? Decimal.zero();
+      totals.set(
+        request.order.symbol,
+        request.order.side === 'BUY' ? total.add(filled) : total.subtract(filled),
+      );
+    }
+    return totals;
+  };
+  const store: ExecutionStore = {
     isStopped: () =>
       (db.prepare('SELECT stopped FROM control WHERE id=1').get() as { stopped: number })
         .stopped === 1,
     requestExistsForDecision: (decisionId) =>
       db.prepare('SELECT 1 FROM requests WHERE decision_id=?').get(decisionId) !== undefined,
-    persistAuthorized: (request, proposalJson) =>
-      db
-        .prepare(
-          'INSERT INTO requests(request_id,decision_id,client_order_id,request_json,proposal_json,state,updated_at,updated_at_ns) VALUES(?,?,?,?,?,?,?,?)',
-        )
-        .run(
-          request.id,
-          request.decisionRecordId,
-          request.clientOrderId,
-          JSON.stringify(request),
-          proposalJson,
-          'SUBMITTING',
-          request.authorizedAt,
-          instant(request.authorizedAt),
-        ),
+    persistAuthorized: (request, proposalJson) => {
+      if (!isPaperExecutionRequest(request, [account])) throw new ExecutionStoreError('request');
+      db.prepare(
+        'INSERT INTO requests(request_id,decision_id,client_order_id,request_json,proposal_json,state,updated_at,updated_at_ns) VALUES(?,?,?,?,?,?,?,?)',
+      ).run(
+        request.id,
+        request.decisionRecordId,
+        request.clientOrderId,
+        JSON.stringify(request),
+        proposalJson,
+        'SUBMITTING',
+        request.authorizedAt,
+        instant(request.authorizedAt),
+      );
+    },
     readRequest: (requestId) => {
       const row = db
         .prepare(
@@ -251,31 +320,7 @@ export function openExecutionStore(options: {
         .all(),
       cycles: db.prepare('SELECT cycle_id,at,record_json FROM cycle_records ORDER BY at').all(),
     }),
-    expectedQuantity: (symbol) => {
-      const rows = db
-        .prepare(
-          `SELECT r.request_json, e.order_json FROM requests r JOIN order_events e ON e.seq=(SELECT MAX(e2.seq) FROM order_events e2 WHERE e2.request_id=r.request_id)`,
-        )
-        .all() as { request_json: string; order_json: string }[];
-      let total = Decimal.zero();
-      for (const row of rows) {
-        const request = JSON.parse(row.request_json) as ExecutionRequest;
-        const decodedOrder: unknown = JSON.parse(row.order_json);
-        if (
-          !isPaperExecutionRequest(request) ||
-          typeof decodedOrder !== 'object' ||
-          decodedOrder === null ||
-          !('filledQuantity' in decodedOrder) ||
-          typeof decodedOrder.filledQuantity !== 'string'
-        )
-          throw new ExecutionStoreError('state');
-        const order = decodedOrder as ProviderOrder;
-        if (request.order.symbol !== symbol) continue;
-        const filled = Decimal.parse(order.filledQuantity);
-        total = request.order.side === 'BUY' ? total.add(filled) : total.subtract(filled);
-      }
-      return total.toString();
-    },
+    expectedQuantity: (symbol) => (fills().get(symbol) ?? Decimal.zero()).toString(),
     setStopped: (input) => {
       transaction(() => {
         if (
@@ -301,4 +346,5 @@ export function openExecutionStore(options: {
       db.close();
     },
   };
+  return { store, db, transaction, fills };
 }

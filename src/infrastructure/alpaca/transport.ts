@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
+import { isOwnedClientOrderId } from '../../core/execution/accounts.js';
 
 export const paperOrigin = 'https://paper-api.alpaca.markets';
 const paper = paperOrigin;
@@ -23,7 +24,7 @@ export function paperOrderUrl(endpoint: PaperOrderEndpoint): URL {
       if (endpoint.after) url.searchParams.set('after', endpoint.after);
       return url;
     case 'order-by-client-id':
-      if (!/^td6-[0-9a-f]{40}$/.test(endpoint.clientOrderId))
+      if (!isOwnedClientOrderId(endpoint.clientOrderId))
         throw new AlpacaError('unsupported_endpoint');
       url = new URL('/v2/orders:by_client_order_id', paper);
       url.searchParams.set('client_order_id', endpoint.clientOrderId);

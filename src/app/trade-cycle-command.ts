@@ -1,4 +1,8 @@
-import type { BrokerageReader, MarketDataReader } from '../core/contracts/provider-readers.js';
+import type {
+  AccountSummary,
+  BrokerageReader,
+  MarketDataReader,
+} from '../core/contracts/provider-readers.js';
 import type { ExecutionStore, PaperOrderPort, ProviderOrder } from '../core/execution/contracts.js';
 import { Decimal } from '../core/money/decimal.js';
 import type { StoredDecision } from '../core/risk/contracts.js';
@@ -29,6 +33,16 @@ export interface TradeCycleCommandDependencies {
   /** Wall clock for submission bookkeeping only. */
   readonly now: () => string;
   readonly write: (line: string) => void;
+}
+
+/**
+ * The SPY account's view of the account: Alpaca's margin multiplier is read only
+ * for the Stage 2 cycle (M10), so it is dropped here and M06 records stay as before.
+ */
+export function withoutMultiplier(summary: AccountSummary): AccountSummary {
+  return Object.fromEntries(
+    Object.entries(summary).filter(([key]) => key !== 'multiplier'),
+  ) as unknown as AccountSummary;
 }
 
 /**
@@ -70,7 +84,7 @@ export async function runTradeCycleCommand(deps: TradeCycleCommandDependencies):
     const clock = await brokerage.getMarketClock();
     evaluationNow = clock.observedAt;
     const [account, positions, trade, dataset, openOrders] = await Promise.all([
-      brokerage.getAccount(),
+      brokerage.getAccount().then(withoutMultiplier),
       brokerage.getPositions(),
       marketData.getLatestTrade('SPY'),
       loadCompletedSpyDataset(marketData, clock.observedAt),
@@ -102,7 +116,7 @@ export async function runTradeCycleCommand(deps: TradeCycleCommandDependencies):
       refreshState: async () => {
         const [freshAccount, freshPositions, freshTrade, freshClock, freshOrders] =
           await Promise.all([
-            brokerage.getAccount(),
+            brokerage.getAccount().then(withoutMultiplier),
             brokerage.getPositions(),
             marketData.getLatestTrade('SPY'),
             brokerage.getMarketClock(),

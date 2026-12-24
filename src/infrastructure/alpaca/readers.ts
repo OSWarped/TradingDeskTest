@@ -77,6 +77,9 @@ const accountSchema = z
     account_blocked: z.boolean(),
     transfers_blocked: z.boolean(),
     last_equity: decimal.optional(),
+    // Kept as short text and checked only by the Stage 2 cycle, so an unusual value
+    // can never fail the M06 reads.
+    multiplier: z.string().max(32).optional(),
   })
   .transform((value) => ({
     status: value.status,
@@ -89,6 +92,7 @@ const accountSchema = z
     accountBlocked: value.account_blocked,
     transfersBlocked: value.transfers_blocked,
     ...(value.last_equity === undefined ? {} : { lastEquity: value.last_equity }),
+    ...(value.multiplier === undefined ? {} : { multiplier: value.multiplier }),
   }));
 const positionsSchema = z
   .array(

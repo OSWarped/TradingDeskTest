@@ -41,7 +41,17 @@ export interface RiskLimits {
   readonly futureToleranceSeconds: string;
 }
 
-export interface RiskPolicy extends RiskLimits {
+/**
+ * Stage 2 SELL-only rule (M10 §4.1): when true, a held symbol outside
+ * `allowedSymbols` may be sold but never bought. Absent means false, and the
+ * field is then left out of the policy, so existing policies and their
+ * configuration hashes are unchanged.
+ */
+export interface SellOnlyOption {
+  readonly sellHeldOutsideAllowList?: true;
+}
+
+export interface RiskPolicy extends RiskLimits, SellOnlyOption {
   readonly policyVersion: typeof riskPolicyVersion;
   readonly selections: FixedSelections;
 }
@@ -135,11 +145,15 @@ export function validatePolicy(input: unknown): ValidatedPolicy {
     throw new RiskPolicyError('rateSymbolMax');
   if (Decimal.parse(values.feePerOrderUsd).compare(zero) < 0)
     throw new RiskPolicyError('feePerOrderUsd');
+  const sellOnly = source.sellHeldOutsideAllowList;
+  if (sellOnly !== undefined && typeof sellOnly !== 'boolean')
+    throw new RiskPolicyError('sellHeldOutsideAllowList');
   const policy: RiskPolicy = Object.freeze({
     policyVersion: riskPolicyVersion,
     selections: fixedSelections,
     allowedSymbols: Object.freeze([...(symbols as string[])].sort()),
     ...values,
+    ...(sellOnly === true ? { sellHeldOutsideAllowList: true as const } : {}),
   });
   return Object.freeze({ policy, configHash: policyHash(policy) });
 }

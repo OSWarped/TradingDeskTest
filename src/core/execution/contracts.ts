@@ -1,5 +1,6 @@
 import type { ExecutionRequest, TradeProposalV2 } from '../domain/trading.js';
 import type { StoredDecision } from '../risk/contracts.js';
+import type { PaperAccount } from './accounts.js';
 import type { StrategyTarget } from './target.js';
 
 export type AuthorizationRefusal =
@@ -26,6 +27,8 @@ export interface ExecutionAuthorizationInput {
   readonly requestExists: boolean;
   readonly now: string;
   readonly maxAgeSeconds: string;
+  /** The account the request is for; the SPY account (M06) when absent. */
+  readonly account?: PaperAccount;
 }
 export type ProviderOrderStatus =
   | 'new'
@@ -102,4 +105,33 @@ export interface PaperOrderPort {
     signal?: AbortSignal,
   ): Promise<readonly ProviderOrder[]>;
   cancel(providerOrderId: string, signal?: AbortSignal): Promise<void>;
+}
+
+/** An owner-acknowledged change in a broker position, such as a split (M10 §4.5, C1). */
+export interface PositionAdjustment {
+  readonly symbol: string;
+  readonly fromQuantity: string;
+  readonly toQuantity: string;
+  readonly actor: string;
+  readonly reason: string;
+  readonly at: string;
+}
+
+export interface OwnerAcknowledgment {
+  readonly actor: string;
+  readonly reason: string;
+  readonly at: string;
+}
+
+/** The Stage 2 account's store: the M06 store plus owner acknowledgments (M10 §4.5). */
+export interface Stage2ExecutionStore extends ExecutionStore {
+  /** Filled shares by symbol plus acknowledged adjustments; zero quantities omitted. */
+  expectedQuantities(): ReadonlyMap<string, string>;
+  /** Refused unless `fromQuantity` is what the store expects now. */
+  recordAdjustment(adjustment: PositionAdjustment): void;
+  acknowledgeDegraded(acknowledgment: OwnerAcknowledgment): void;
+  /** The instant of the latest degraded-symbol acknowledgment, or null. */
+  latestDegradedAcknowledgment(): string | null;
+  /** The most recent COMPLETED cycle record, or null. */
+  latestCompletedCycle(): Readonly<Record<string, unknown>> | null;
 }

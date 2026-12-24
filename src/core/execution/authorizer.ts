@@ -3,6 +3,7 @@ import type { DecisionRecordId, ExecutionRequestId, PortfolioId } from '../domai
 import type { ExecutionRequest } from '../domain/trading.js';
 import { canonicalJson, digest, sha256Hex, type CanonicalValue } from '../risk/canonical.js';
 import { parseInstant, secondsToNanos } from '../risk/instant.js';
+import { spyAccount, type PaperAccount } from './accounts.js';
 import type { AuthorizationResult, ExecutionAuthorizationInput } from './contracts.js';
 const id = /^[!-~]{1,128}$/;
 function verified(decision: NonNullable<ExecutionAuthorizationInput['decision']>): boolean {
@@ -26,8 +27,11 @@ function verified(decision: NonNullable<ExecutionAuthorizationInput['decision']>
       : sha256Hex(decision.snapshotJson) === decision.snapshotDigest)
   );
 }
-export function clientOrderId(decisionRecordId: string): string {
-  return `td6-${sha256Hex(decisionRecordId).slice(0, 40)}`;
+export function clientOrderId(
+  decisionRecordId: string,
+  account: PaperAccount = spyAccount,
+): string {
+  return `${account.clientOrderPrefix}${sha256Hex(decisionRecordId).slice(0, 40)}`;
 }
 export function authorizeExecution(
   input: ExecutionAuthorizationInput,
@@ -63,6 +67,7 @@ export function authorizeExecution(
   if (input.requestExists) return { outcome: 'REFUSED', reason: 'DUPLICATE_REQUEST' };
   if (input.mode !== 'PAPER') return { outcome: 'REFUSED', reason: 'MODE_NOT_PAPER' };
   if (input.stopped) return { outcome: 'REFUSED', reason: 'TRADING_STOPPED' };
+  const account = input.account ?? spyAccount;
   const request: ExecutionRequest = Object.freeze({
     id: newRequestId() as ExecutionRequestId,
     proposalId: input.proposal.id,
@@ -70,10 +75,10 @@ export function authorizeExecution(
     strategyId: input.proposal.strategyId,
     initiatingEventId: input.proposal.initiatingEventId,
     correlationId: input.proposal.correlationId,
-    portfolioId: 'paper-main' as PortfolioId,
+    portfolioId: account.portfolioId as PortfolioId,
     mode: 'PAPER',
     authorizedAt: input.now,
-    clientOrderId: clientOrderId(decision.decisionId),
+    clientOrderId: clientOrderId(decision.decisionId, account),
     order: Object.freeze({
       symbol: input.proposal.instrument.symbol,
       side: input.proposal.side,

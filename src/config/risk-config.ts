@@ -30,6 +30,12 @@ export const riskEnvironmentKeys = {
   RISK_FUTURE_TOLERANCE_SECONDS: 'futureToleranceSeconds',
 } as const;
 
+/**
+ * Optional Stage 2 setting (M10 §4.1): `true` lets a held symbol outside the
+ * allow-list be sold but never bought. Absent, empty or `false` keeps the M04 rule.
+ */
+export const sellOnlyEnvironmentKey = 'RISK_SELL_HELD_OUTSIDE_ALLOW_LIST';
+
 export interface RiskConfig extends ValidatedPolicy {
   readonly decisionDbPath: string;
   readonly decisionDbMaxBytes: number;
@@ -167,6 +173,9 @@ export function loadRiskConfig(environment: NodeJS.ProcessEnv = process.env): Ri
   if (missing.length)
     throw new ConfigurationError(`Missing risk configuration: ${missing.join(', ')}`);
   const value = (key: keyof typeof riskEnvironmentKeys) => (environment[key] ?? '').trim();
+  const sellOnly = (environment[sellOnlyEnvironmentKey] ?? '').trim();
+  if (sellOnly !== '' && sellOnly !== 'true' && sellOnly !== 'false')
+    throw new ConfigurationError(`Invalid risk configuration: ${sellOnlyEnvironmentKey}`);
   const symbols = value('RISK_ALLOWED_SYMBOLS')
     .split(',')
     .map((symbol) => symbol.trim());
@@ -188,6 +197,7 @@ export function loadRiskConfig(environment: NodeJS.ProcessEnv = process.env): Ri
       accountMaxAgeSeconds: value('RISK_ACCOUNT_MAX_AGE_SECONDS'),
       clockMaxAgeSeconds: value('RISK_CLOCK_MAX_AGE_SECONDS'),
       futureToleranceSeconds: value('RISK_FUTURE_TOLERANCE_SECONDS'),
+      ...(sellOnly === 'true' ? { sellHeldOutsideAllowList: true } : {}),
     });
   } catch (error) {
     if (error instanceof RiskPolicyError) {

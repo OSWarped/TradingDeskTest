@@ -166,6 +166,65 @@ describe('rule 1: instrument and side', () => {
         rejected(run({ side }), 'INPUT_INVALID');
     });
   });
+
+  describe('SELL-only outside the allow-list (M10 §4.1)', () => {
+    const sellOnly = validatePolicy({ ...ownerLimits, sellHeldOutsideAllowList: true });
+    const offList = { instrument: { symbol: 'TSLA', assetClass: 'EQUITY', currency: 'USD' } };
+    const held: Edit = (s) => {
+      s.marketData.symbol = 'TSLA';
+      s.positions.items = [position('TSLA', '4')];
+    };
+    const evaluate = (
+      validated: ValidatedPolicy,
+      overrides: Record<string, unknown>,
+      edit: Edit,
+    ) => {
+      const s = snapshot() as SnapshotFixture;
+      edit(s);
+      return evaluateRisk(validated, proposal({ ...offList, ...overrides }), s);
+    };
+
+    it('sells held shares of a symbol that left the list, up to the shares held', () => {
+      const result = evaluate(sellOnly, { side: 'SELL', quantity: '4' }, held);
+      approved(result);
+      expect(result.computed.sellOnly).toBe('true');
+      rejected(evaluate(sellOnly, { side: 'SELL', quantity: '5' }, held), 'SELL_EXCEEDS_HOLDING');
+      rejected(
+        evaluate(sellOnly, { side: 'SELL', quantity: '1' }, (s) => {
+          s.marketData.symbol = 'TSLA';
+        }),
+        'SELL_EXCEEDS_HOLDING',
+      );
+    });
+
+    it('never buys a symbol outside the list', () => {
+      rejected(evaluate(sellOnly, { side: 'BUY', quantity: '1' }, held), 'INSTRUMENT_NOT_ALLOWED');
+    });
+
+    it('is off unless the policy turns it on, leaving existing policies unchanged', () => {
+      rejected(evaluate(policy, { side: 'SELL', quantity: '4' }, held), 'INSTRUMENT_NOT_ALLOWED');
+      expect(validatePolicy({ ...ownerLimits, sellHeldOutsideAllowList: false })).toEqual(policy);
+      expect('sellHeldOutsideAllowList' in policy.policy).toBe(false);
+      expect(sellOnly.configHash).not.toBe(policy.configHash);
+      expect(() => validatePolicy({ ...ownerLimits, sellHeldOutsideAllowList: 'true' })).toThrow(
+        'sellHeldOutsideAllowList',
+      );
+      // A sale of a listed symbol is unchanged and not marked.
+      const listed = run({ side: 'SELL', quantity: '1' }, (s) => {
+        s.positions.items = [position('SPY', '1')];
+      });
+      approved(listed);
+      expect(listed.computed.sellOnly).toBeUndefined();
+    });
+
+    it('refuses a forged policy that claims the option without its hash', () => {
+      const forged = { ...policy, policy: { ...policy.policy, sellHeldOutsideAllowList: true } };
+      rejected(
+        evaluate(forged as ValidatedPolicy, { side: 'SELL', quantity: '4' }, held),
+        'CONFIG_INVALID',
+      );
+    });
+  });
 });
 
 describe('rule 2: cash-only', () => {

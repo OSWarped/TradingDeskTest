@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PaperOrderPort, ProviderOrder } from '../../core/execution/contracts.js';
+import { ownedClientOrderId, paperAccounts } from '../../core/execution/accounts.js';
 import { isPaperExecutionRequest } from '../../core/execution/validation.js';
 import { AlpacaError, paperOrderUrl, paperOrigin } from './transport.js';
 
@@ -53,9 +54,9 @@ const listedOrderSchema = z.object({
   submitted_at: timestamp.nullable(),
   filled_at: timestamp.nullable(),
 });
-/** An order this system placed (`td6-`): every field M06 relies on must be present. */
+/** An order this system placed (`td6-` or `td10-`): every field relied on must be present. */
 const ownedOrderSchema = listedOrderSchema.extend({
-  client_order_id: z.string().regex(/^td6-[0-9a-f]{40}$/),
+  client_order_id: z.string().regex(ownedClientOrderId),
   symbol: z.string().regex(/^[A-Z][A-Z0-9.-]{0,14}$/),
   side: z.enum(['buy', 'sell']),
   qty: decimal,
@@ -144,7 +145,8 @@ export function createPaperOrderPort(options: {
   };
   return {
     async submit(request, signal) {
-      if (!isPaperExecutionRequest(request)) throw new AlpacaError('request_rejected');
+      if (!isPaperExecutionRequest(request, paperAccounts))
+        throw new AlpacaError('request_rejected');
       const body = JSON.stringify({
         symbol: request.order.symbol,
         qty: request.order.quantity,
@@ -201,7 +203,10 @@ export function createPaperOrderPort(options: {
       // A full page may hide further orders: fail closed rather than truncate.
       if (parsed.data.length >= listLimit) throw new AlpacaError('invalid_response');
       for (const order of parsed.data)
-        if (order.client_order_id.startsWith('td6-') && !ownedOrderSchema.safeParse(order).success)
+        if (
+          /^td(?:6|10)-/.test(order.client_order_id) &&
+          !ownedOrderSchema.safeParse(order).success
+        )
           throw new AlpacaError('invalid_response');
       return parsed.data.map(map);
     },
