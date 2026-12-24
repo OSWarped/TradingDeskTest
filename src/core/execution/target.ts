@@ -24,7 +24,7 @@ const outcomes = ['OPEN', 'COMPLETE', 'CONSTRAINED', 'EXPIRED'] as const;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The same amount always gives the same text: `100000.00` and `100000` are equal. */
-function plainAmount(value: string): string {
+export function plainAmount(value: string): string {
   const text = Decimal.parse(value).toString();
   return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
 }
@@ -82,6 +82,16 @@ export function targetReached(
       Decimal.parse(target.shares[symbol] ?? '0').compare(
         holdings.get(symbol) ?? Decimal.zero(),
       ) === 0,
+  );
+}
+
+export function targetNeedsBuy(
+  target: StrategyTarget,
+  holdings: ReadonlyMap<string, Decimal>,
+): boolean {
+  return Object.entries(target.shares).some(
+    ([symbol, quantity]) =>
+      Decimal.parse(quantity).compare(holdings.get(symbol) ?? Decimal.zero()) > 0,
   );
 }
 
