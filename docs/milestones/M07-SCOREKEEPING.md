@@ -31,7 +31,7 @@ Differences from the plan below:
 Reviews (reports in `%TEMP%\td-m07-evidence\`):
 
 - `review-p1a-e27f60e.md`: no blocking findings, 12 findings (M07R-01..12). Fixed in `538cbb5`; M07R-10 settled by Amendment 01. Gate 911 passed / 100 skipped.
-- `review-p1a-538cbb5.md`: all 12 resolved, no blocking findings, one minor and six nits (M07RR-01..07), all fixed on this branch. Gate: every `npm run check` step passes with two test workers, 918 passed / 100 skipped (`gate-m07-rereview-fixes-2workers.log`); the default `npm run check` twice timed out in two unrelated tests (`monitor-storage`, `trading-targets`) while other programs held the CPU at about 70%, and both pass on their own; ten deliberate breaks of the new checks all caught (`defect-probes-m07-rereview-fixes.log`).
+- `review-p1a-538cbb5.md`: all 12 resolved, no blocking findings, one minor and six nits (M07RR-01..07), all fixed in `317635f`. Gate at `317635f`: `npm run check` passed on 2026-12-24, 918 passed / 100 skipped (`gate-m07-317635f.log`). Earlier runs on 2026-12-21 timed out in two unrelated tests (`monitor-storage`, `trading-targets`) while other programs held the CPU at about 70%. Ten deliberate breaks of the new checks all caught (`defect-probes-m07-rereview-fixes.log`).
 
 Still to confirm with the real paper account: the four items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
 
