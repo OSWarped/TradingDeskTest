@@ -1,6 +1,6 @@
 # Milestone 07: scorekeeping and dashboard (AI trader Stage 1)
 
-**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A was independently reviewed at `e27f60e` and re-reviewed at `538cbb5`, with no blocking findings either time, and the findings of both are fixed. M07 Amendment 01 was signed by the owner on 2026-12-21. Owner acceptance of Part 1A is pending. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
+**Status: SCOPE AUTHORIZED BY THE OWNER 2026-12-16. On 2026-12-17 the owner directed work on Part 1A to start on `feature/m07-scorekeeping`. Part 1A was independently reviewed at `e27f60e` and re-reviewed at `538cbb5`, with no blocking findings either time, and the findings of both are fixed. M07 Amendment 01 was signed by the owner on 2026-12-21. Part 1A was accepted by the owner on 2026-12-24 at `0dae510` and merged into `main`. Part 1B is not started.** See [ADR 0021](../architecture/decisions/0021-scorekeeping.md).
 
 Authorized under [AI trader: proposed scope](../proposals/AI-TRADER-SCOPE.md), Stage 1 only. Later on 2026-12-16 the owner added a view-only dashboard to Stage 1.
 
@@ -33,7 +33,7 @@ Reviews (reports in `%TEMP%\td-m07-evidence\`):
 - `review-p1a-e27f60e.md`: no blocking findings, 12 findings (M07R-01..12). Fixed in `538cbb5`; M07R-10 settled by Amendment 01. Gate 911 passed / 100 skipped.
 - `review-p1a-538cbb5.md`: all 12 resolved, no blocking findings, one minor and six nits (M07RR-01..07), all fixed in `317635f`. Gate at `317635f`: `npm run check` passed on 2026-12-24, 918 passed / 100 skipped (`gate-m07-317635f.log`). Earlier runs on 2026-12-21 timed out in two unrelated tests (`monitor-storage`, `trading-targets`) while other programs held the CPU at about 70%. Ten deliberate breaks of the new checks all caught (`defect-probes-m07-rereview-fixes.log`).
 
-Still to confirm with the real paper account: the four items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
+Acceptance does not cover the real-account checks. Still to confirm with the real paper account: the four items under "To verify while building", and the owner's five-day comparison. Nothing has been run against the real account.
 
 # Part 1A: scorekeeping
 

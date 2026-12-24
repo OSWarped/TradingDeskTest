@@ -1,6 +1,6 @@
 # Preliminary roadmap
 
-On 2026-12-16 the owner approved the [AI trader direction](proposals/AI-TRADER-SCOPE.md) and authorized its Stage 1, [Milestone 07 scorekeeping and view-only dashboard](milestones/M07-SCOREKEEPING.md). Milestone 08 keeps dashboard controls and any remote access. Multi-stock trading now follows Milestone 07, before Milestone 03. It and all later stages still need owner authorization.
+On 2026-12-16 the owner approved the [AI trader direction](proposals/AI-TRADER-SCOPE.md) and authorized its Stage 1, [Milestone 07 scorekeeping and view-only dashboard](milestones/M07-SCOREKEEPING.md). M07 Part 1A (scorekeeping) was accepted by the owner on 2026-12-24; Part 1B (dashboard) is not started. Milestone 08 keeps dashboard controls and any remote access. Multi-stock trading now follows Milestone 07, before Milestone 03. It and all later stages still need owner authorization.
 
 Milestones 00, 01 and 02 are approved. Milestone 02 was approved on 2026-12-13 on the current operational storage, with accepted limitations. Milestone 03 and later require owner authorization.
 

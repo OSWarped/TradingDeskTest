@@ -1,6 +1,6 @@
 # ADR 0021: scorekeeping from a separate, copied record
 
-- Status: Proposed (awaiting owner review)
+- Status: Accepted (owner acceptance of M07 Part 1A 2026-12-24 at `0dae510`)
 - Date: 2026-12-17
 
 ## Context
