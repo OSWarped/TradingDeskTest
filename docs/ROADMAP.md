@@ -1,5 +1,7 @@
 # Preliminary roadmap
 
+On 2026-12-16 the owner approved the [AI trader direction](proposals/AI-TRADER-SCOPE.md) and authorized its Stage 1, [Milestone 07 scorekeeping and view-only dashboard](milestones/M07-SCOREKEEPING.md). M07 Part 1A (scorekeeping) was accepted by the owner on 2026-12-24; Part 1B (dashboard) is not started. Milestone 08 keeps dashboard controls and any remote access. Multi-stock trading now follows Milestone 07, before Milestone 03. It and all later stages still need owner authorization.
+
 Milestones 00, 01 and 02 are approved. Milestone 02 was approved on 2026-12-13 on the current operational storage, with accepted limitations. Milestone 03 and later require owner authorization.
 
 On 2026-12-12 the owner reordered the milestones after Milestone 02. Deterministic risk management, backtesting, paper trading and measurement now come before AI agent orchestration. Milestone IDs are unchanged; only their order changed. The owner also paused the ADR 0010 storage track after W05B-R5 Phase 1 and moved the remaining work to a new Operational Hardening milestone. Profitability remains a hypothesis, as stated in the [charter](PROJECT_CHARTER.md).

@@ -166,9 +166,9 @@ The review also saw one 5-second timeout in `inspect-market.test.ts`, which thes
 - **Finding 2, Low (fixed).** A latched session could settle a part-filled buy as `CONSTRAINED` when the position cap fell below the holding. It now stays open and resumes after re-arming.
 - **Finding 3, Low (fixed).** New tests cover the five broken versions that got through.
 
-**Independent review of `64a0e66` (recorded 2026-12-17).** The reviewer found the branch ready to merge, with no High or Medium findings. `npm run check` passed (853 passed, 100 skipped). Two Low findings are open and deferred until after the merge:
+**Independent review of `64a0e66` (recorded 2026-12-17).** The reviewer found the branch ready to merge, with no High or Medium findings. `npm run check` passed (853 passed, 100 skipped). Two Low findings were deferred until after the merge and are fixed on `feature/m07-scorekeeping`, awaiting review:
 
-- **Finding 1, Low (open).** While latched, an open buy that already covers a new, smaller target lets that target be adopted at the reduced equity. The system then buys less than intended after re-arming.
-- **Finding 2, Low (open).** No test fails if latched sessions count toward the 20-session limit. The code is correct; the missing case is a latched exit that stays unfilled for more than 20 sessions.
+- **Finding 1, Low (fixed).** While latched, an open buy that already covers a new, smaller target lets that target be adopted at the reduced equity. The system then bought less than intended after re-arming. Open orders no longer count as held when deciding whether to adopt a target.
+- **Finding 2, Low (fixed).** No test failed if latched sessions counted toward the 20-session limit. A test now covers a latched exit that stays unfilled for more than 20 sessions.
 
 The owner accepted the fixes and ADR 0020 on 2026-12-17 and directed the merge into `main`.

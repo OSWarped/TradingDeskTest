@@ -120,3 +120,18 @@ npm.cmd run trade:export -- --out <directory>
 ```
 
 The cycle refuses non-`PK` credentials, stopped or degraded state, closed or guarded market times, concurrent cycles, foreign orders, unexplained SPY positions, stale decisions and reconciliation uncertainty. `trade:stop` cancels only open orders carrying the `td6-` prefix. The first paper cycle requires the owner's immediate confirmation and observation.
+
+## Scorekeeping (Milestone 07, Part 1A)
+
+Scorekeeping compares the paper account with holding SPY. It places no orders and never opens the trading databases. It was independently reviewed and re-reviewed with no blocking findings, the findings are fixed, M07 Amendment 01 is signed, and the owner accepted Part 1A on 2026-12-24. The real-account checks in the plan are still to do. See the [M07 plan](docs/milestones/M07-SCOREKEEPING.md) and [ADR 0021](docs/architecture/decisions/0021-scorekeeping.md).
+
+Set `MEASUREMENT_DB_PATH` to a new `.db` file outside the repository. `measure:start` and `measure:record` also need the provider, risk and paper trading settings above. These commands load `.env` if it exists.
+
+```sh
+npm.cmd run measure:start -- --name <trial> --actor <owner> --reason "<why>" --confirm
+npm.cmd run measure:record
+npm.cmd run measure:report -- --out <directory>
+npm.cmd run measure:idea -- --id <id> --status PROPOSED --idea "<idea>" --prediction "<prediction>"
+```
+
+Run `measure:start` once while the market is open, then `measure:record` each trading day after the trade cycle and before the close. Each record saves the previous session's closing value. Run `trade:status` first if an order was placed, so its fill is known. A missed day stays a gap. Reports contain account values, so keep them out of the repository.

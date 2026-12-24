@@ -19,7 +19,8 @@ function unsafeForm(path: string): boolean {
   return rest.includes(':') || path.includes('\0');
 }
 
-function comparable(path: string): string {
+/** Lower-case, single-separator form without trailing dots or spaces, as Windows compares paths. */
+export function comparable(path: string): string {
   return path
     .replace(/[\\/]+/g, '\\')
     .replace(/[. ]+(?=\\|$)/g, '')
@@ -36,7 +37,7 @@ function insideRoot(path: string): boolean {
 }
 
 /** Real path of the nearest existing ancestor joined with the rest. */
-function realOf(path: string, realpath: RealPath): string {
+export function realOf(path: string, realpath: RealPath): string {
   let existing = path;
   const rest: string[] = [];
   while (!existsSync(existing)) {

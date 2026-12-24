@@ -52,6 +52,7 @@ const prefixes: Readonly<Record<string, string>> = {
   StrategyError: 'strategy',
   BacktestFileError: 'file',
   AlpacaError: 'provider',
+  MeasurementError: 'measure',
 };
 
 /**
