@@ -20,6 +20,8 @@
     "backtest:run": "node --import tsx src/backtest-run.ts",
     "universe:build": "node --env-file-if-exists=.env --import tsx src/universe-build.ts",
     "trade:cycle": "node --import tsx src/trade-cycle.ts",
+    "trade:cycle-multi": "node --import tsx src/trade-cycle-multi.ts",
+    "trade:acknowledge-adjustment": "node --import tsx src/trade-acknowledge.ts",
     "trade:stop": "node --import tsx src/trade-control.ts stop",
     "trade:resume": "node --import tsx src/trade-control.ts resume",
     "trade:status": "node --import tsx src/trade-control.ts status",

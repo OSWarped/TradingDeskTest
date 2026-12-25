@@ -304,7 +304,7 @@ describe('multi-symbol cycle', () => {
   });
 
   it('sells a holding that left the list, but never buys it', async () => {
-    const { day, store } = desk();
+    const { day, store, record } = desk();
     store.recordAdjustment({
       symbol: 'ZZZ',
       fromQuantity: '0',
@@ -318,6 +318,8 @@ describe('multi-symbol cycle', () => {
       submitted: ['SELL ZZZ 5', 'BUY AAA 99'],
       held: { AAA: '99' },
     });
+    // Outside the universe ZZZ has no bars; a fresh price is enough, so it is not degraded.
+    expect(record()).toMatchObject({ degradedSymbols: [], degradedCycles: '0' });
     expect((await day('2026-12-02', buy({ ZZZ: '0.1' }))).result).toMatchObject({
       reason: 'STRATEGY_INVALID',
     });

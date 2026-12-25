@@ -56,7 +56,7 @@ export const universeLimitation =
 
 export class UniverseError extends Error {
   public constructor(
-    readonly category: 'calendar' | 'input' | 'size' | 'format' | 'hash' | 'members',
+    readonly category: 'calendar' | 'input' | 'size' | 'format' | 'hash' | 'members' | 'sectors',
   ) {
     super(`Universe refused: ${category}`);
     this.name = 'UniverseError';

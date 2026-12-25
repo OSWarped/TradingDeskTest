@@ -222,10 +222,14 @@ export function createMultiTradingCycle(options: MultiCycleOptions) {
       const holdings = new Map(
         snapshot.positions.map((position) => [position.symbol, Decimal.parse(position.quantity)]),
       );
+      // A held universe symbol also needs a completed bar on the last session. A
+      // symbol that left the universe is outside the dataset and needs only a price.
       const degraded = [...holdings.keys()]
         .filter(
           (symbol) =>
-            !referencePrices.has(symbol) || dataset.series.get(symbol)?.[lastDay] === undefined,
+            !referencePrices.has(symbol) ||
+            (options.policy.policy.allowedSymbols.includes(symbol) &&
+              dataset.series.get(symbol)?.[lastDay] === undefined),
         )
         .sort();
 
