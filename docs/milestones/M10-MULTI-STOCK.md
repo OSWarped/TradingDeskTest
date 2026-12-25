@@ -53,16 +53,21 @@ On 2026-12-18 the owner (OSWarped) accepted P1 as working tooling and left the h
 - **P2:** not started, and not to start with S-MOM. P2 still needs the M07 Part 1A merge and a separate owner go-ahead.
 - **Merge:** the branch is not merged to `main`; merging is a separate owner decision.
 
+## P2a (Amendment 04, signed 2026-12-24): build only
+
+Amendment 04 splits P2: P2a builds the machinery offline; P2b (paper trading in the Stage 2 account) needs a new strategy approved by its own amendment, one holdout run, the owner's go-ahead after seeing it, and an owner-created Stage 2 account and env file. No strategy is approved, so `trade:cycle-multi` refuses before reading any configuration (CMD-REFUSE).
+
+- **Built so far:** the multi-symbol cycle and planner, the M04 SELL-only rule, account isolation (`paper-stage2`, `td10-`), the Stage 2 store with owner acknowledgments (`32597c8`); the Stage 2 settings, sector-file format, data loader, `trade:cycle-multi` and `trade:acknowledge-adjustment` (`927989e`).
+- **Sector file (SM-FILE), owner-approved 2026-12-24:** `sectors-8ce35d86733be7c0.json`, content hash `8ce35d86733be7c04329b774ecbdba99edef2fa0946fe22751aed93d256d8015`, tied to universe `527d3d314af9b7df…`. The working session drafted it from current GICS classifications (after the March 2023 change), not from an MSCI or S&P feed; the classifications are current, not point-in-time. Counts: Information Technology 15, Financials 10, Consumer Discretionary 9, Communication Services 6, Health Care 4, Industrials 3, Consumer Staples 2, Energy 1. The owner (OSWarped) reviewed the draft and directed in the working session: "approve the sector file as drafted". Any change makes a new file with a new hash.
+
 ## Not done yet
 
-- **All P2 work:**
-  - the multi-symbol cycle;
-  - the M04 SELL-only rule;
-  - the sector map and cap;
-  - account isolation;
-  - the acknowledgment command;
+- **P2a:**
   - scorekeeping extension SC1;
-  - the runbook.
+  - the runbook, ADRs and README / ROADMAP / ARCHITECTURE updates;
+  - an independent review of P2a.
+- **Open owner decision:** stopping the Stage 2 account. `trade:stop` covers only the SPY account (`td6-`); a Stage 2 stop needs a new script or an option, which Amendment 04 does not authorize.
+- **P2b:** not authorized (see above).
 
 ## Overlap with M07 (Amendment 01, C4)
 
